@@ -1,0 +1,326 @@
+'use client';
+
+import * as React from 'react';
+import {
+  AlertCircle,
+  Check,
+  ClipboardList,
+  Loader2,
+} from 'lucide-react';
+import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
+import { formatRupiah, formatWibDateTime } from '@/lib/money';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+
+interface CashClosingData {
+  branchId: string;
+  preview: {
+    openingCashIdr: string;
+    cashSalesIdr: string;
+    nonCashSalesIdr: string;
+    cashExpensesIdr: string;
+    cashRefundsIdr: string;
+    expectedCashIdr: string;
+  };
+  openSessions: Array<{
+    id: string;
+    sessionNumber: string;
+    picName: string;
+  }>;
+  history: Array<{
+    id: string;
+    branchName: string;
+    expectedCashIdr: string;
+    actualCashIdr: string;
+    varianceIdr: string;
+    nonCashSalesIdr: string;
+    notes: string;
+    closedAt: string;
+  }>;
+}
+
+export default function OwnerCashClosingPage() {
+  const [data, setData] = React.useState<CashClosingData | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+
+  const [actualCash, setActualCash] = React.useState('');
+  const [selectedSessionId, setSelectedSessionId] = React.useState('');
+  const [notes, setNotes] = React.useState('');
+  const [submitting, setSubmitting] = React.useState(false);
+
+  const loadData = React.useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<CashClosingData>(
+        '/api/internal/owner/cash-closing'
+      );
+      setData(res);
+      setActualCash(
+        String(Math.max(0, Math.round(Number(res.preview.expectedCashIdr))))
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal memuat data penutupan kas.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const variancePreview = React.useMemo(() => {
+    if (!data) return 0;
+    const act = Number(actualCash.replace(/[^\d]/g, '') || 0);
+    const exp = Number(data.preview.expectedCashIdr || 0);
+    return act - exp;
+  }, [actualCash, data]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || !data) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await apiFetch('/api/internal/owner/cash-closing', {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: data.branchId,
+          cashierSessionId: selectedSessionId || null,
+          actualCashIdr: actualCash.replace(/[^\d]/g, '') || '0',
+          notes: notes.trim(),
+        }),
+      });
+      setNotes('');
+      setSelectedSessionId('');
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menyimpan penutupan kas.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#6B6B68]">
+          Rekonsiliasi Laci Kasir Harian
+        </p>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
+          Penutupan{' '}
+          <span className="font-serif italic font-normal">Kas</span>
+        </h1>
+      </div>
+
+      {errorMsg && (
+        <div className="flex items-start gap-2 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-4 py-3 text-sm text-[#991B1B]">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {loading || !data ? (
+        <Card className="p-12 flex items-center justify-center gap-2 text-sm text-[#6B6B68]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Menghitung posisi kas hari ini...
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Form Tutup Kas */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Hitung &amp; Tutup Kas Hari Ini (WIB)</CardTitle>
+              <CardDescription>
+                Bandingkan kas tunai ekspektasi sistem dengan uang fisik di laci.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-4 space-y-2 text-xs tabular-nums">
+                <div className="flex justify-between">
+                  <span className="text-[#6B6B68]">Saldo Kas Awal</span>
+                  <span className="font-medium">
+                    {formatRupiah(data.preview.openingCashIdr)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B6B68]">Penjualan Tunai</span>
+                  <span className="font-medium text-[#166534]">
+                    +{formatRupiah(data.preview.cashSalesIdr)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B6B68]">Pengeluaran Tunai</span>
+                  <span className="font-medium text-[#991B1B]">
+                    -{formatRupiah(data.preview.cashExpensesIdr)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B6B68]">Refund Tunai</span>
+                  <span className="font-medium text-[#991B1B]">
+                    -{formatRupiah(data.preview.cashRefundsIdr)}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-2 border-t border-[#EAEAE8] text-sm font-bold text-[#111111]">
+                  <span>Kas Tunai Ekspektasi</span>
+                  <span>{formatRupiah(data.preview.expectedCashIdr)}</span>
+                </div>
+                <div className="flex justify-between text-[11px] text-[#6B6B68] pt-1">
+                  <span>Penjualan Non-Tunai (QRIS &amp; Transfer)</span>
+                  <span>{formatRupiah(data.preview.nonCashSalesIdr)}</span>
+                </div>
+              </div>
+
+              <form onSubmit={handleSubmit} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                    Uang Fisik Aktual di Laci (Rp) *
+                  </label>
+                  <Input
+                    inputMode="numeric"
+                    value={actualCash}
+                    onChange={(e) =>
+                      setActualCash(e.target.value.replace(/[^\d]/g, ''))
+                    }
+                    className="text-lg font-bold tabular-nums"
+                    required
+                    disabled={submitting}
+                  />
+                  <p className="text-xs mt-1 tabular-nums">
+                    Selisih:{' '}
+                    <strong
+                      className={
+                        variancePreview === 0
+                          ? 'text-[#166534]'
+                          : variancePreview > 0
+                            ? 'text-[#92400E]'
+                            : 'text-[#991B1B]'
+                      }
+                    >
+                      {variancePreview > 0 ? '+' : ''}
+                      {formatRupiah(variancePreview)}
+                    </strong>
+                  </p>
+                </div>
+
+                {data.openSessions.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                      Sekaligus Tutup Sesi Kasir (Opsional)
+                    </label>
+                    <select
+                      value={selectedSessionId}
+                      onChange={(e) => setSelectedSessionId(e.target.value)}
+                      className="h-11 w-full rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3 text-sm"
+                    >
+                      <option value="">Biarkan sesi kasir tetap terbuka</option>
+                      {data.openSessions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.sessionNumber} — PIC: {s.picName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                    Catatan Penutupan Kas
+                  </label>
+                  <Input
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Contoh: Setoran tunai shift sore cocok"
+                    disabled={submitting}
+                  />
+                </div>
+
+                <Button
+                  type="submit"
+                  size="lg"
+                  className="w-full"
+                  disabled={submitting}
+                >
+                  <Check className="h-4 w-4" />
+                  {submitting ? 'Menyimpan...' : 'Simpan Penutupan Kas'}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          {/* Riwayat Tutup Kas */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <ClipboardList className="h-4 w-4" />
+                Riwayat Penutupan Kas
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {data.history.length === 0 ? (
+                <p className="text-sm text-[#6B6B68]">
+                  Belum ada riwayat penutupan kas.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {data.history.map((h) => {
+                    const v = Number(h.varianceIdr);
+                    return (
+                      <div
+                        key={h.id}
+                        className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 text-xs space-y-1 tabular-nums"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-[#111111]">
+                            {h.branchName} • {formatWibDateTime(h.closedAt)}
+                          </span>
+                          <Badge
+                            variant={
+                              v === 0
+                                ? 'success'
+                                : v > 0
+                                  ? 'warning'
+                                  : 'danger'
+                            }
+                          >
+                            Selisih: {v > 0 ? '+' : ''}
+                            {formatRupiah(v)}
+                          </Badge>
+                        </div>
+                        <p className="text-[#6B6B68]">
+                          Ekspektasi {formatRupiah(h.expectedCashIdr)} • Fisik{' '}
+                          <strong>{formatRupiah(h.actualCashIdr)}</strong>
+                        </p>
+                        {h.notes && (
+                          <p className="text-[#9A9A95]">{h.notes}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}
