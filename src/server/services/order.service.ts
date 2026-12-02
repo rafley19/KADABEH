@@ -466,7 +466,9 @@ export async function createPosOrder(
     }
 
     // Verify sufficient stock for every product before mutating anything
-    for (const [productId, neededQty] of totalDemandByProduct.entries()) {
+    for (const [productId, neededQty] of Array.from(
+      totalDemandByProduct.entries()
+    )) {
       const invState = invMap.get(productId)!;
       if (!branch.allowNegativeStock && invState.qtyOnHand.lt(neededQty)) {
         const prod = prodMap.get(productId);
@@ -653,7 +655,9 @@ export async function createPosOrder(
     );
 
     // Deduct stock atomically 1x & record ledger movements
-    for (const [productId, neededQty] of totalDemandByProduct.entries()) {
+    for (const [productId, neededQty] of Array.from(
+      totalDemandByProduct.entries()
+    )) {
       const invState = invMap.get(productId)!;
       const beforeQty = invState.qtyOnHand;
       const afterQty = beforeQty.minus(neededQty);

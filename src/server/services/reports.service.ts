@@ -132,7 +132,20 @@ export async function getFinancialReport(input?: {
             .from(payments)
             .where(inArray(payments.orderId, orderIds)),
         ])
-      : [[], []];
+      : [
+          [] as Array<{
+            productName: string;
+            unitCode: string;
+            qtyInput: string;
+            lineSubtotalIdr: string;
+            lineCogsIdr: string;
+          }>,
+          [] as Array<{
+            orderId: string;
+            paymentMethod: string;
+            amountDueIdr: string;
+          }>,
+        ];
 
   let grossSales = new Decimal(0);
   let discountTotal = new Decimal(0);
