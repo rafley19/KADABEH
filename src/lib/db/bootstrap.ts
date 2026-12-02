@@ -1,0 +1,276 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { eq } from 'drizzle-orm';
+import {
+  accessPins,
+  branches,
+  employeeProfiles,
+  expenseCategories,
+  productCategories,
+  productUnits,
+  receiptSettings,
+  userBranchAssignments,
+  users,
+} from '@drizzle/schema';
+import { hashSecret } from '@/lib/auth/crypto';
+import { getDb, getPool } from './index';
+
+let bootstrapPromise: Promise<void> | null = null;
+
+async function runInitialMigrationIfNeeded(): Promise<void> {
+  const pool = getPool();
+  const check = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = 'receipt_settings'
+    ) AS exists`
+  );
+
+  if (check.rows[0]?.exists) {
+    return;
+  }
+
+  const sqlPath = path.join(
+    process.cwd(),
+    'drizzle',
+    'migrations',
+    '0001_initial_schema.sql'
+  );
+  const ddl = await fs.readFile(sqlPath, 'utf-8');
+  await pool.query(ddl);
+}
+
+async function seedDefaultsIfEmpty(): Promise<void> {
+  const db = getDb();
+
+  // 1. Seed default branch
+  const existingBranches = await db.select().from(branches).limit(1);
+  let primaryBranch = existingBranches[0];
+  if (!primaryBranch) {
+    const [inserted] = await db
+      .insert(branches)
+      .values({
+        code: (process.env.BRANCH_CODE || 'CBG-01').trim().toUpperCase(),
+        name: (process.env.BRANCH_NAME || 'Cabang Utama').trim(),
+        address: (
+          process.env.BRANCH_ADDRESS || 'Jl. Contoh No. 123, Jakarta'
+        ).trim(),
+        phone: (process.env.BRANCH_PHONE || '081234567890').trim(),
+        latitude: (process.env.BRANCH_LATITUDE || '-6.2000000').trim(),
+        longitude: (process.env.BRANCH_LONGITUDE || '106.8166667').trim(),
+        radiusMeters: Math.max(
+          1,
+          parseInt(process.env.BRANCH_RADIUS_METERS || '3', 10) || 3
+        ),
+        maxGpsAccuracyMeters: Math.max(
+          5,
+          parseInt(process.env.BRANCH_MAX_GPS_ACCURACY_METERS || '25', 10) || 25
+        ),
+        allowNegativeStock: false,
+        isActive: true,
+      })
+      .returning();
+    primaryBranch = inserted;
+  }
+
+  // 2. Seed primary Owner user + Owner PIN + Owner employee profile (for Owner Cashier Mode)
+  const ownerEmail = (
+    process.env.OWNER_EMAIL || 'owner@tokoayamtelur.com'
+  )
+    .trim()
+    .toLowerCase();
+  const ownerName = (process.env.OWNER_NAME || 'Pemilik Toko').trim();
+  const ownerPassword = process.env.OWNER_PASSWORD || 'OwnerPassword123!';
+  const ownerPinPlain = (process.env.OWNER_PIN || '123456').trim();
+
+  const existingOwner = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, ownerEmail))
+    .limit(1);
+
+  let ownerUser = existingOwner[0];
+  if (!ownerUser) {
+    const passwordHash = await hashSecret(ownerPassword);
+    const [insertedOwner] = await db
+      .insert(users)
+      .values({
+        fullName: ownerName,
+        email: ownerEmail,
+        passwordHash,
+        role: 'owner',
+        isActive: true,
+      })
+      .returning();
+    ownerUser = insertedOwner;
+
+    await db
+      .insert(userBranchAssignments)
+      .values({
+        userId: ownerUser.id,
+        branchId: primaryBranch.id,
+        isPrimary: true,
+        isActive: true,
+      })
+      .onConflictDoNothing();
+
+    await db
+      .insert(employeeProfiles)
+      .values({
+        userId: ownerUser.id,
+        branchId: primaryBranch.id,
+        displayName: `${ownerName} (Owner)`,
+        phone: primaryBranch.phone,
+        notes: 'Profil PIC untuk mode kasir Owner',
+        isActive: true,
+      })
+      .onConflictDoNothing();
+  }
+
+  // 3. Seed Owner PIN if none active
+  const existingOwnerPin = await db
+    .select()
+    .from(accessPins)
+    .where(eq(accessPins.pinType, 'owner'))
+    .limit(1);
+  if (existingOwnerPin.length === 0) {
+    const pinHash = await hashSecret(ownerPinPlain);
+    await db.insert(accessPins).values({
+      pinType: 'owner',
+      ownerUserId: ownerUser.id,
+      branchId: null,
+      pinHash,
+      isActive: true,
+      createdBy: ownerUser.id,
+    });
+  }
+
+  // 4. Seed Branch Shared Employee PIN if none exists
+  const existingBranchPin = await db
+    .select()
+    .from(accessPins)
+    .where(eq(accessPins.pinType, 'branch_employee'))
+    .limit(1);
+  if (existingBranchPin.length === 0) {
+    const branchPinPlain = (process.env.BRANCH_EMPLOYEE_PIN || '112233').trim();
+    const branchPinHash = await hashSecret(branchPinPlain);
+    await db.insert(accessPins).values({
+      pinType: 'branch_employee',
+      branchId: primaryBranch.id,
+      ownerUserId: null,
+      pinHash: branchPinHash,
+      isActive: true,
+      createdBy: ownerUser.id,
+    });
+  }
+
+  // 5. Seed default active cashier PIC employee if only owner exists
+  const existingEmps = await db.select().from(employeeProfiles).limit(2);
+  if (existingEmps.length < 2) {
+    const [staffUser] = await db
+      .insert(users)
+      .values({
+        fullName: 'Kasir 1',
+        email: null,
+        passwordHash: null,
+        role: 'employee',
+        isActive: true,
+      })
+      .returning();
+
+    await db
+      .insert(userBranchAssignments)
+      .values({
+        userId: staffUser.id,
+        branchId: primaryBranch.id,
+        isPrimary: true,
+        isActive: true,
+      })
+      .onConflictDoNothing();
+
+    await db
+      .insert(employeeProfiles)
+      .values({
+        userId: staffUser.id,
+        branchId: primaryBranch.id,
+        displayName: 'Kasir 1',
+        phone: '',
+        notes: 'PIC default awal (dapat diubah di menu Karyawan)',
+        isActive: true,
+      })
+      .onConflictDoNothing();
+  }
+
+  // 6. Seed default units
+  const defaultUnits = [
+    { code: 'kg', name: 'Kilogram', allowDecimal: true },
+    { code: 'gram', name: 'Gram', allowDecimal: true },
+    { code: 'butir', name: 'Butir', allowDecimal: false },
+    { code: 'ikat', name: 'Ikat', allowDecimal: false },
+    { code: 'pack', name: 'Pack', allowDecimal: false },
+    { code: 'ekor', name: 'Ekor', allowDecimal: false },
+    { code: 'tray', name: 'Tray (Papan)', allowDecimal: false },
+  ];
+  for (const unit of defaultUnits) {
+    await db.insert(productUnits).values(unit).onConflictDoNothing();
+  }
+
+  // 7. Seed default product categories
+  const defaultCategories = [
+    { name: 'Ayam', slug: 'ayam', sortOrder: 1 },
+    { name: 'Telur', slug: 'telur', sortOrder: 2 },
+    { name: 'Olahan', slug: 'olahan', sortOrder: 3 },
+    { name: 'Add-ons', slug: 'add-ons', sortOrder: 4 },
+    { name: 'Lainnya', slug: 'lainnya', sortOrder: 5 },
+  ];
+  for (const cat of defaultCategories) {
+    await db.insert(productCategories).values(cat).onConflictDoNothing();
+  }
+
+  // 8. Seed default expense categories
+  const defaultExpenseCats = [
+    'Transportasi',
+    'Listrik',
+    'Air',
+    'Sewa',
+    'Peralatan',
+    'Operasional',
+    'Lainnya',
+  ];
+  for (const name of defaultExpenseCats) {
+    await db.insert(expenseCategories).values({ name }).onConflictDoNothing();
+  }
+
+  // 9. Seed default receipt settings
+  const existingReceipt = await db.select().from(receiptSettings).limit(1);
+  if (existingReceipt.length === 0) {
+    await db.insert(receiptSettings).values({
+      branchId: primaryBranch.id,
+      businessName: 'TOKO AYAM & TELUR',
+      logoUrl: '',
+      showLogo: false,
+      address: primaryBranch.address,
+      phone: primaryBranch.phone,
+      footerMessage: 'Terima kasih sudah berbelanja!',
+      paperWidthMm: '58',
+      updatedBy: ownerUser.id,
+    });
+  }
+}
+
+/**
+ * Ensures the 33-table schema & initial Owner/Branch records exist idempotently.
+ * Safe to invoke on first auth request in Vercel Serverless without manual SQL steps.
+ */
+export async function ensureDatabaseBootstrapped(): Promise<void> {
+  if (!bootstrapPromise) {
+    bootstrapPromise = (async () => {
+      await runInitialMigrationIfNeeded();
+      await seedDefaultsIfEmpty();
+    })().catch((err) => {
+      bootstrapPromise = null;
+      throw err;
+    });
+  }
+  await bootstrapPromise;
+}
