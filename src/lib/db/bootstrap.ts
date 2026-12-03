@@ -27,6 +27,22 @@ async function runInitialMigrationIfNeeded(): Promise<void> {
   );
 
   if (check.rows[0]?.exists) {
+    // Idempotent upgrade: ensure cashier_sessions allows 'owner_direct' auth_method
+    const constraintCheck = await pool.query<{ ok: boolean }>(
+      `SELECT COALESCE(pg_get_constraintdef(c.oid), '') LIKE '%owner_direct%' AS ok
+       FROM pg_constraint c
+       JOIN pg_class t ON c.conrelid = t.oid
+       WHERE t.relname = 'cashier_sessions'
+         AND c.conname = 'cashier_sessions_auth_method_check'
+       LIMIT 1`
+    );
+    if (constraintCheck.rows.length > 0 && !constraintCheck.rows[0]?.ok) {
+      await pool.query(`
+        ALTER TABLE cashier_sessions DROP CONSTRAINT IF EXISTS cashier_sessions_auth_method_check;
+        ALTER TABLE cashier_sessions ADD CONSTRAINT cashier_sessions_auth_method_check
+          CHECK (auth_method IN ('owner_pin', 'branch_employee_pin', 'owner_direct'));
+      `);
+    }
     return;
   }
 
