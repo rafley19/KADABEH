@@ -65,6 +65,50 @@ export async function apiFetch<T>(
   );
 }
 
+async function compressImageIfNeeded(file: File): Promise<File> {
+  if (
+    typeof window === 'undefined' ||
+    typeof document === 'undefined' ||
+    file.size <= 220 * 1024
+  ) {
+    return file;
+  }
+
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Gagal membaca gambar.'));
+      el.src = objectUrl;
+    });
+    URL.revokeObjectURL(objectUrl);
+
+    const maxDim = 800;
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const targetW = Math.max(1, Math.round(img.width * scale));
+    const targetH = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.82)
+    );
+    if (!blob || blob.size >= file.size) return file;
+
+    return new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), {
+      type: 'image/jpeg',
+    });
+  } catch {
+    return file;
+  }
+}
+
 export async function apiUploadImage(
   file: File,
   folder:
@@ -74,8 +118,9 @@ export async function apiUploadImage(
     | 'purchase-proofs'
     | 'expense-proofs'
 ): Promise<{ url: string; pathname: string; contentType: string; size: number }> {
+  const preparedFile = await compressImageIfNeeded(file);
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append('file', preparedFile);
   formData.append('folder', folder);
 
   const response = await fetch('/api/internal/uploads', {
