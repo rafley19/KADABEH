@@ -20,7 +20,7 @@ const createProductSchema = z.object({
   categoryId: z.string().uuid('Kategori wajib dipilih.'),
   baseUnitId: z.string().uuid('Satuan dasar wajib dipilih.'),
   description: z.string().max(400).optional(),
-  photoUrl: z.string().max(1000).optional(),
+  photoUrl: z.string().max(600000).optional(),
   salePriceIdr: numString,
   initialCostWacIdr: numString.default('0'),
   initialStockBase: numString.default('0'),
