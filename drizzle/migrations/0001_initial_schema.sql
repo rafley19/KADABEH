@@ -102,7 +102,7 @@ CREATE TABLE IF NOT EXISTS cashier_sessions (
   session_number TEXT NOT NULL UNIQUE,
   branch_id UUID NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
   authenticator_user_id UUID REFERENCES users(id) ON DELETE RESTRICT,
-  auth_method TEXT NOT NULL CHECK (auth_method IN ('owner_pin', 'branch_employee_pin')),
+  auth_method TEXT NOT NULL CHECK (auth_method IN ('owner_pin', 'branch_employee_pin', 'owner_direct')),
   current_pic_employee_id UUID NOT NULL REFERENCES employee_profiles(id) ON DELETE RESTRICT,
   location_log_id UUID REFERENCES location_verification_logs(id) ON DELETE SET NULL,
   opening_cash_idr NUMERIC(14,2) NOT NULL DEFAULT 0.00 CHECK (opening_cash_idr >= 0),
