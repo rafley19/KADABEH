@@ -35,7 +35,7 @@ export default async function OwnerDashboardPage() {
     {
       label: 'Transfer Perlu Cek',
       value: overview.counts.pendingTransfers,
-      sub: 'Menunggu verifikasi bukti foto',
+      sub: 'Menunggu verifikasi mutasi Owner',
       icon: Receipt,
     },
     {
