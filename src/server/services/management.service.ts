@@ -429,11 +429,29 @@ export async function setBranchEmployeePin(input: {
 }
 
 // ============================================================================
-// OWNER SECURITY SETTINGS (PIN OWNER & PASSWORD)
+// OWNER SECURITY SETTINGS (PROFILE, EMAIL, PIN OWNER & PASSWORD)
 // ============================================================================
+
+export async function getOwnerSecurityProfile(ownerUserId: string) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+  const [owner] = await db
+    .select({
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+    })
+    .from(users)
+    .where(eq(users.id, ownerUserId))
+    .limit(1);
+  if (!owner) throw new NotFoundError('Akun Owner tidak ditemukan.');
+  return owner;
+}
 
 export async function updateOwnerSecurity(input: {
   ownerUserId: string;
+  fullName?: string;
+  email?: string;
   newOwnerPin?: string;
   newPassword?: string;
   ipAddress: string;
@@ -443,6 +461,67 @@ export async function updateOwnerSecurity(input: {
   const now = new Date();
 
   await db.transaction(async (tx) => {
+    const [currentOwner] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.id, input.ownerUserId))
+      .limit(1);
+    if (!currentOwner) throw new NotFoundError('Akun Owner tidak ditemukan.');
+
+    const nextFullName = input.fullName?.trim();
+    const nextEmail = input.email?.trim().toLowerCase();
+
+    if (nextEmail && nextEmail !== currentOwner.email) {
+      const [taken] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, nextEmail))
+        .limit(1);
+      if (taken) {
+        throw new ConflictError(
+          'EMAIL_EXISTS',
+          `Email "${nextEmail}" sudah digunakan akun lain.`
+        );
+      }
+    }
+
+    if (nextFullName || nextEmail) {
+      await tx
+        .update(users)
+        .set({
+          fullName: nextFullName || currentOwner.fullName,
+          email: nextEmail || currentOwner.email,
+          updatedAt: now,
+        })
+        .where(eq(users.id, input.ownerUserId));
+
+      if (nextFullName) {
+        await tx
+          .update(employeeProfiles)
+          .set({ displayName: `${nextFullName} (Owner)`, updatedAt: now })
+          .where(eq(employeeProfiles.userId, input.ownerUserId));
+      }
+
+      await logAudit(
+        {
+          actorUserId: input.ownerUserId,
+          action: 'OWNER_PROFILE_UPDATED',
+          entityType: 'user',
+          entityId: input.ownerUserId,
+          beforeJson: {
+            fullName: currentOwner.fullName,
+            email: currentOwner.email,
+          },
+          afterJson: {
+            fullName: nextFullName || currentOwner.fullName,
+            email: nextEmail || currentOwner.email,
+          },
+          ipAddress: input.ipAddress,
+        },
+        tx
+      );
+    }
+
     if (input.newOwnerPin && input.newOwnerPin.trim() !== '') {
       const pin = input.newOwnerPin.trim();
       if (!/^\d{4,12}$/.test(pin)) {
@@ -452,12 +531,7 @@ export async function updateOwnerSecurity(input: {
       await tx
         .update(accessPins)
         .set({ isActive: false, updatedAt: now })
-        .where(
-          and(
-            eq(accessPins.pinType, 'owner'),
-            eq(accessPins.ownerUserId, input.ownerUserId)
-          )
-        );
+        .where(eq(accessPins.pinType, 'owner'));
       await tx.insert(accessPins).values({
         pinType: 'owner',
         ownerUserId: input.ownerUserId,
