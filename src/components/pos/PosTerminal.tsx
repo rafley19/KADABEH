@@ -5,8 +5,6 @@ import Decimal from 'decimal.js';
 import {
   AlertCircle,
   Banknote,
-  Camera,
-  CheckCircle2,
   Landmark,
   Loader2,
   Minus,
@@ -18,7 +16,7 @@ import {
   ShoppingBag,
   Trash2,
 } from 'lucide-react';
-import { apiFetch, apiUploadImage, ApiClientError } from '@/lib/utils/api-client';
+import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import { formatRupiah } from '@/lib/money';
 import type { CashierProductView, ProductSaleOption } from '@/server/services/catalog.service';
 import type { ReceiptSnapshotData } from '@/server/services/order.service';
@@ -94,10 +92,6 @@ export function PosTerminal({
   const [cashReceived, setCashReceived] = React.useState('');
   const [discountCode, setDiscountCode] = React.useState('');
   const [notes, setNotes] = React.useState('');
-
-  // Bank transfer proof upload
-  const [proofUrl, setProofUrl] = React.useState('');
-  const [uploadingProof, setUploadingProof] = React.useState(false);
 
   // Checkout submission & Receipt Modal
   const [submitting, setSubmitting] = React.useState(false);
@@ -215,7 +209,6 @@ export function PosTerminal({
     setCashReceived('');
     setDiscountCode('');
     setNotes('');
-    setProofUrl('');
     setCheckoutError(null);
     setIdempotencyKey(createIdempotencyKey());
   };
@@ -236,28 +229,6 @@ export function PosTerminal({
   const changeDec = React.useMemo(() => {
     return cashReceivedDec.minus(subtotalDec);
   }, [cashReceivedDec, subtotalDec]);
-
-  const handleUploadTransferProof = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingProof(true);
-    setCheckoutError(null);
-    try {
-      const res = await apiUploadImage(file, 'transfer-proofs');
-      setProofUrl(res.url);
-    } catch (err) {
-      setCheckoutError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Gagal mengunggah foto bukti transfer.'
-      );
-    } finally {
-      setUploadingProof(false);
-      e.target.value = '';
-    }
-  };
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -292,13 +263,6 @@ export function PosTerminal({
       }
     }
 
-    if (paymentMethod === 'bank_transfer' && !proofUrl) {
-      setCheckoutError(
-        'Foto bukti transfer dari HP pelanggan wajib diambil sebelum menyelesaikan transaksi.'
-      );
-      return;
-    }
-
     setSubmitting(true);
     try {
       const receipt = await apiFetch<ReceiptSnapshotData>(
@@ -318,7 +282,6 @@ export function PosTerminal({
               paymentMethod === 'cash'
                 ? cashReceivedDec.toFixed(2)
                 : subtotalDec.toFixed(2),
-            proofUrl: paymentMethod === 'bank_transfer' ? proofUrl : '',
             discountCode: discountCode.trim() || undefined,
             notes: notes.trim() || undefined,
           }),
@@ -819,53 +782,10 @@ export function PosTerminal({
             )}
 
             {paymentMethod === 'bank_transfer' && (
-              <div className="space-y-2.5 rounded-2xl border border-[#FEF3C7] bg-[#FFFBEB] p-3">
-                <p className="text-xs font-medium text-[#92400E]">
-                  Wajib foto bukti transfer dari HP pelanggan:
-                </p>
-                {proofUrl ? (
-                  <div className="flex items-center gap-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={proofUrl}
-                      alt="Bukti Transfer"
-                      className="h-14 w-14 rounded-xl object-cover border border-[#EAEAE8] bg-white"
-                    />
-                    <div className="flex-1 text-xs text-[#166534] font-medium flex items-center gap-1.5">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>Foto bukti siap dilampirkan</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setProofUrl('')}
-                      className="text-xs text-[#991B1B] underline"
-                    >
-                      Ulang
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-[#D97706] bg-white px-4 py-3 text-xs font-semibold text-[#111111] hover:bg-[#FAFAF9]">
-                    {uploadingProof ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Mengunggah Foto Bukti...
-                      </>
-                    ) : (
-                      <>
-                        <Camera className="h-4 w-4" />
-                        Ambil / Pilih Foto Bukti Transfer
-                      </>
-                    )}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      disabled={uploadingProof || submitting}
-                      onChange={handleUploadTransferProof}
-                    />
-                  </label>
-                )}
+              <div className="rounded-2xl border border-[#FEF3C7] bg-[#FFFBEB] p-3 text-xs text-[#92400E] leading-relaxed">
+                <strong>Transfer Bank:</strong> Pastikan bukti transfer sudah
+                dilihat atau difoto di luar aplikasi sebelum menekan tombol cetak
+                struk. (Opsional: tulis nama pengirim di kolom Catatan.)
               </div>
             )}
 
@@ -898,7 +818,7 @@ export function PosTerminal({
               type="submit"
               size="lg"
               className="w-full"
-              disabled={submitting || uploadingProof || cart.length === 0}
+              disabled={submitting || cart.length === 0}
             >
               {submitting ? (
                 <>

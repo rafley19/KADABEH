@@ -202,7 +202,7 @@ export function ThermalReceiptPaper({
         )}
         {receipt.payment.status === 'waiting_verification' && (
           <p className="text-[9px] text-[#92400E] pt-1">
-            * Transfer dicatat dengan bukti foto (menunggu verifikasi Owner)
+            * Transfer Bank dicatat (menunggu verifikasi mutasi Owner)
           </p>
         )}
       </div>
