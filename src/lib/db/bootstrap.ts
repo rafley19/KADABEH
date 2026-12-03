@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import {
   accessPins,
   branches,
@@ -12,7 +12,7 @@ import {
   userBranchAssignments,
   users,
 } from '@drizzle/schema';
-import { hashSecret } from '@/lib/auth/crypto';
+import { hashSecret, verifySecret } from '@/lib/auth/crypto';
 import { getDb, getPool } from './index';
 
 let bootstrapPromise: Promise<void> | null = null;
@@ -73,23 +73,27 @@ async function seedDefaultsIfEmpty(): Promise<void> {
     primaryBranch = inserted;
   }
 
-  // 2. Seed primary Owner user + Owner PIN + Owner employee profile (for Owner Cashier Mode)
-  const ownerEmail = (
-    process.env.OWNER_EMAIL || 'owner@tokoayamtelur.com'
-  )
-    .trim()
-    .toLowerCase();
-  const ownerName = (process.env.OWNER_NAME || 'Pemilik Toko').trim();
-  const ownerPassword = process.env.OWNER_PASSWORD || 'OwnerPassword123!';
-  const ownerPinPlain = (process.env.OWNER_PIN || '123456').trim();
+  // 2. Seed / sync primary Owner user + Owner PIN + Owner employee profile
+  const envOwnerEmail = (process.env.OWNER_EMAIL || '').trim().toLowerCase();
+  const ownerEmail = envOwnerEmail || 'owner@tokoayamtelur.com';
+  const envOwnerName = (process.env.OWNER_NAME || '').trim();
+  const ownerName = envOwnerName || 'Pemilik Toko';
+  const envOwnerPassword = process.env.OWNER_PASSWORD || '';
+  const ownerPassword = envOwnerPassword || 'OwnerPassword123!';
+  const envOwnerPin = (process.env.OWNER_PIN || '').trim();
+  const ownerPinPlain = /^\d{4,12}$/.test(envOwnerPin) ? envOwnerPin : '123456';
 
-  const existingOwner = await db
+  const existingOwners = await db
     .select()
     .from(users)
-    .where(eq(users.email, ownerEmail))
-    .limit(1);
+    .where(eq(users.role, 'owner'))
+    .orderBy(asc(users.createdAt));
 
-  let ownerUser = existingOwner[0];
+  let ownerUser =
+    (envOwnerEmail
+      ? existingOwners.find((u) => u.email === envOwnerEmail)
+      : undefined) ?? existingOwners[0];
+
   if (!ownerUser) {
     const passwordHash = await hashSecret(ownerPassword);
     const [insertedOwner] = await db
@@ -125,15 +129,57 @@ async function seedDefaultsIfEmpty(): Promise<void> {
         isActive: true,
       })
       .onConflictDoNothing();
+  } else {
+    // If migrating off factory-default email or password still uses factory default, upgrade from env
+    const stillDefaultEmail = ownerUser.email === 'owner@tokoayamtelur.com';
+    const stillDefaultPassword = ownerUser.passwordHash
+      ? await verifySecret('OwnerPassword123!', ownerUser.passwordHash)
+      : false;
+
+    const shouldUpdateEmail =
+      Boolean(envOwnerEmail) &&
+      stillDefaultEmail &&
+      envOwnerEmail !== 'owner@tokoayamtelur.com';
+    const shouldUpdatePassword =
+      Boolean(envOwnerPassword) &&
+      envOwnerPassword !== 'OwnerPassword123!' &&
+      stillDefaultPassword;
+    const shouldUpdateName =
+      Boolean(envOwnerName) &&
+      (stillDefaultEmail || ownerUser.fullName === 'Pemilik Toko');
+
+    if (shouldUpdateEmail || shouldUpdatePassword || shouldUpdateName) {
+      const nextPasswordHash = shouldUpdatePassword
+        ? await hashSecret(envOwnerPassword)
+        : ownerUser.passwordHash;
+      const [upgradedOwner] = await db
+        .update(users)
+        .set({
+          fullName: shouldUpdateName ? envOwnerName : ownerUser.fullName,
+          email: shouldUpdateEmail ? envOwnerEmail : ownerUser.email,
+          passwordHash: nextPasswordHash,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, ownerUser.id))
+        .returning();
+      ownerUser = upgradedOwner;
+
+      if (shouldUpdateName) {
+        await db
+          .update(employeeProfiles)
+          .set({ displayName: `${envOwnerName} (Owner)`, updatedAt: new Date() })
+          .where(eq(employeeProfiles.userId, ownerUser.id));
+      }
+    }
   }
 
-  // 3. Seed Owner PIN if none active
-  const existingOwnerPin = await db
+  // 3. Seed or upgrade Owner PIN from factory-default 123456 when OWNER_PIN env is set
+  const activeOwnerPins = await db
     .select()
     .from(accessPins)
-    .where(eq(accessPins.pinType, 'owner'))
-    .limit(1);
-  if (existingOwnerPin.length === 0) {
+    .where(and(eq(accessPins.pinType, 'owner'), eq(accessPins.isActive, true)));
+
+  if (activeOwnerPins.length === 0) {
     const pinHash = await hashSecret(ownerPinPlain);
     await db.insert(accessPins).values({
       pinType: 'owner',
@@ -143,6 +189,35 @@ async function seedDefaultsIfEmpty(): Promise<void> {
       isActive: true,
       createdBy: ownerUser.id,
     });
+  } else if (/^\d{4,12}$/.test(envOwnerPin) && envOwnerPin !== '123456') {
+    const currentPin = activeOwnerPins[0];
+    const stillDefaultPin = await verifySecret('123456', currentPin.pinHash);
+    const matchesEnvAlready = await verifySecret(
+      envOwnerPin,
+      currentPin.pinHash
+    );
+
+    if (stillDefaultPin && !matchesEnvAlready) {
+      const nextPinHash = await hashSecret(envOwnerPin);
+      await db
+        .update(accessPins)
+        .set({ isActive: false, updatedAt: new Date() })
+        .where(eq(accessPins.pinType, 'owner'));
+      await db.insert(accessPins).values({
+        pinType: 'owner',
+        ownerUserId: ownerUser.id,
+        branchId: null,
+        pinHash: nextPinHash,
+        isActive: true,
+        createdBy: ownerUser.id,
+      });
+    } else if (currentPin.ownerUserId !== ownerUser.id) {
+      // Ensure active Owner PIN points to the resolved primary ownerUser
+      await db
+        .update(accessPins)
+        .set({ ownerUserId: ownerUser.id, updatedAt: new Date() })
+        .where(eq(accessPins.id, currentPin.id));
+    }
   }
 
   // 4. Seed Branch Shared Employee PIN if none exists
