@@ -264,12 +264,6 @@ export async function createPosOrder(
     throw new ValidationError('Keranjang belanja masih kosong.');
   }
 
-  if (input.paymentMethod === 'bank_transfer' && !input.proofUrl?.trim()) {
-    throw new ValidationError(
-      'Pembayaran Transfer Bank wajib melampirkan foto bukti transfer dari HP pelanggan.'
-    );
-  }
-
   // Idempotency fast-path: if already committed, return existing receipt safely
   const [existingByKey] = await db
     .select({ id: orders.id })
