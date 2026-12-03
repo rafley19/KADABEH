@@ -153,14 +153,17 @@ export default async function OwnerDashboardPage() {
                         <td className="py-3 pr-3">
                           <Badge
                             variant={
-                              sess.authMethod === 'owner_pin'
+                              sess.authMethod === 'owner_pin' ||
+                              sess.authMethod === 'owner_direct'
                                 ? 'default'
                                 : 'secondary'
                             }
                           >
-                            {sess.authMethod === 'owner_pin'
-                              ? 'PIN Owner (Mode Kasir)'
-                              : 'PIN Karyawan'}
+                            {sess.authMethod === 'owner_direct'
+                              ? 'Owner Langsung'
+                              : sess.authMethod === 'owner_pin'
+                                ? 'PIN Owner (Mode Kasir)'
+                                : 'PIN Karyawan'}
                           </Badge>
                         </td>
                         <td className="py-3 text-right font-medium tabular-nums text-[#111111]">
