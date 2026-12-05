@@ -1,5 +1,5 @@
 # DOKUMEN SPESIFIKASI PRODUK (PRD) & MASTER CONTEXT
-**Projek:** Sistem POS & Manajemen Bisnis Toko Ayam & Telur *(Aplikasi Mandiri)*
+**Projek:** Sistem POS & Manajemen Bisnis KANDANG AYAM BABEH *(Aplikasi Mandiri)*
 **Arsitek Sistem:** ZettBOT by Zettbos (Core v4.1)
 **Tanggal Penyusunan:** 2 Desember 2026
 **Status Dokumen:** TAHAP 1 (FINAL & TERKONFIRMASI) — SIAP EKSEKUSI TAHAP 2 ("OKE TERAPKAN")
@@ -268,16 +268,16 @@ flowchart LR
 ================================================================================
 
 ### 1. Status Arsitektur & Lingkungan Aktif
-- **Nama Projek:** Sistem POS & Manajemen Bisnis Toko Ayam & Telur *(Aplikasi Mandiri)*
+- **Nama Projek:** Sistem POS & Manajemen Bisnis KANDANG AYAM BABEH *(Aplikasi Mandiri)*
 - **Fase Aktif:** **SELESAI 100% (Tahap 1–6 Penuh — Siap Produksi Vercel + Neon + Vercel Blob)** — Seluruh **18 menu Owner**, **5 menu Kasir**, 35 tabel PostgreSQL, 45 endpoint API internal, serta **53 skenario uji otomatis Vitest** telah terbangun dan terverifikasi.
-- **Stack Target:** Next.js 14.2.35 App Router + TypeScript strict + Tailwind CSS + Radix/shadcn primitives + Neon PostgreSQL (`@neondatabase/serverless` WebSocket `Pool`) + Drizzle ORM + Vercel + Vercel Blob (`@vercel/blob` untuk foto produk, logo, dan foto bukti transfer/pembelian/pengeluaran).
+- **Stack Target:** Next.js 14.2.35 App Router + TypeScript strict + Tailwind CSS + Radix/shadcn primitives + Neon PostgreSQL (`@neondatabase/serverless` WebSocket `Pool`) + Drizzle ORM + Vercel + Vercel Blob *(opsional — hanya bila Owner ingin mengunggah foto produk/logo/nota)*.
 - **Konvensi Bahasa & Tipe:** Bahasa Indonesia, `Asia/Jakarta` (WIB), Rupiah (IDR), `UUID` PK, `NUMERIC/DECIMAL` untuk semua uang, berat pecahan, kuantitas, dan multiplier konversi.
 - **Arahan Desain UI/UX (Referensi Gambar 1):** *Editorial Minimalist Anti-AI* (`#F5F5F4` Warm Alabaster, `#FFFFFF` Crisp Panels `rounded-3xl`, `#111111` Deep Ink & Active Pills, kombinasi Sans-Serif + Serif Italic Accent, serta Live Thermal Receipt Preview + Kartu Invoice Checkout di panel kanan Kasir) dengan fitur **Tambah Produk yang Mau Dijual** dinamis oleh Owner.
 
 ### 2. Aturan Integritas Inti
 - **Single Source of Truth Laporan & Revisi Final:** Hanya transaksi dengan `is_final_active = true AND order_status = 'completed'` (yaitu transaksi terakhir / transaksi revisi terakhir) yang dihitung dalam omzet, jumlah transaksi, HPP, stok final, dan selisih refund/tambah bayar.
 - **Kunci Revisi 24 Jam:** Karyawan hanya dapat merevisi transaksi dalam waktu **≤ 24 jam** sejak `created_at`; setelah lewat 24 jam, hanya **Owner (`owner_full`)** yang diizinkan melakukan koreksi di backend.
-- **Pembayaran Kasir Langsung:** Tunai & QRIS Soundbox langsung `paid`; Transfer Bank wajib foto bukti dari HP pelanggan dan stok berkurang 1x saat transaksi selesai & struk tercetak.
+- **Pembayaran Kasir Langsung:** Tunai & QRIS Soundbox langsung `paid`; Transfer Bank diverifikasi/difoto secara manual di luar aplikasi (tanpa kewajiban upload foto di aplikasi), stok berkurang 1x saat transaksi selesai & struk tercetak, dengan status pembayaran `waiting_verification` hingga dicek Owner.
 - **Atomic Transactions:** Pemotongan stok, delta revisi, penggunaan kuota diskon (`root_order_id`), dan penomoran transaksi dijalankan dalam PostgreSQL `db.transaction` dengan `SELECT ... FOR UPDATE`.
 - **RBAC Backend Mutlak:** `owner_cashier` dan `employee_cashier` diblokir di backend dari seluruh endpoint Owner (`403 Forbidden`).
 
@@ -288,3 +288,5 @@ flowchart LR
 - `02/12/2026`: **Tahap 2 Selesai** — Fondasi Next.js 14.2.35 + Drizzle 33 tabel + migrasi SQL + auto-bootstrap Neon + 10 endpoint internal auth/session/overview + UI Layar PIN/Owner Login/GPS 3m/PIC Selection + Owner Dashboard & Cashier Workspace (5 menu + Ganti PIC + Tutup Sesi + Kalkulator Presisi).
 - `02/12/2026`: **Tahap 3 Selesai** — Modul operasional penuh siap pakai: Upload gambar Vercel Blob, Manajemen Produk (Tambah/Edit Produk, Kategori Baru, Konversi Satuan), Harga Produk + Histori, Stok + Kartu Mutasi Ledger, Kasir POS 2-Panel (Catalog Grid + Live Thermal Receipt + Invoice Checkout Tunai/QRIS/Transfer Foto Bukti + Idempotency + Pemotongan Stok Atomik), History Hari Ini, Daftar Transaksi Owner + Verifikasi Transfer, dan Cetak/Cetak Ulang Struk Thermal 58mm/80mm.
 - `02/12/2026`: **Tahap 4, 5 & 6 Selesai (Final Produksi)** — Laporan Kesalahan & Revisi Transaksi (`1001-S`, kunci 24 jam karyawan, delta stok, `payment_adjustments`), Manajemen Diskon atomik, Supplier, Pembelian + HPP WAC, Pengeluaran, Laporan Keuangan + Export CSV, Karyawan/PIC, Penutupan Kas, Audit Log, Manajemen Cabang + Kalibrasi GPS & PIN Cabang, Pengaturan Keamanan Owner, Pengaturan Struk + Live Preview 58/80mm, dan 53 skenario uji Vitest (`tests/`).
+- `03/12/2026`: **Revisi Alur Transfer Bank (Bebas Kewajiban Vercel Blob)** — Penghapusan syarat upload foto bukti transfer dari aplikasi di `order.service.ts` dan `PosTerminal.tsx` (foto bukti cukup via kamera biasa di luar aplikasi), sehingga Vercel Blob menjadi 100% opsional.
+- `05/12/2026`: **Rebranding KANDANG AYAM BABEH, Intro Logo, Upload Foto, Edit & Hapus Produk Penuh** — Penambahan splash screen animasi logo `public/logo-kandang-babeh.png` sebelum input PIN (`PinAccessFlow.tsx`, `globals.css`), penghapusan subjudul PIN, rebranding menyeluruh ke `KANDANG AYAM BABEH` (UI, struk thermal, laporan CSV, skema DB, dan migrasi otomatis `bootstrap.ts`), perbaikan validasi & kompresi upload foto produk (`api-client.ts`, `upload.service.ts`, route produk), serta perluasan fitur Edit Produk menyeluruh & Hapus/Arsip Produk (`catalog.service.ts`, `products/[id]/route.ts`, `owner/produk/page.tsx`).
