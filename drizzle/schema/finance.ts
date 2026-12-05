@@ -156,7 +156,7 @@ export const receiptSettings = pgTable('receipt_settings', {
   branchId: uuid('branch_id').references(() => branches.id, {
     onDelete: 'cascade',
   }),
-  businessName: text('business_name').notNull().default('TOKO AYAM & TELUR'),
+  businessName: text('business_name').notNull().default('KANDANG AYAM BABEH'),
   logoUrl: text('logo_url').notNull().default(''),
   showLogo: boolean('show_logo').notNull().default(false),
   address: text('address').notNull().default(''),
