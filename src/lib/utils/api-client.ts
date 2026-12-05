@@ -51,11 +51,23 @@ export async function apiFetch<T>(
     return payload.data;
   }
 
-  const errorMessage =
+  let errorMessage =
     payload?.error?.message ||
     (response.status >= 500
       ? 'Terjadi gangguan pada server. Silakan coba beberapa saat lagi.'
       : 'Permintaan tidak dapat diproses.');
+
+  if (Array.isArray(payload?.error?.details) && payload.error.details.length > 0) {
+    const firstIssue = payload.error.details[0] as {
+      field?: string;
+      message?: string;
+    };
+    if (firstIssue?.message) {
+      errorMessage = firstIssue.field
+        ? `${errorMessage} (${firstIssue.field}: ${firstIssue.message})`
+        : `${errorMessage} (${firstIssue.message})`;
+    }
+  }
 
   throw new ApiClientError(
     errorMessage,
@@ -69,7 +81,7 @@ async function compressImageIfNeeded(file: File): Promise<File> {
   if (
     typeof window === 'undefined' ||
     typeof document === 'undefined' ||
-    file.size <= 220 * 1024
+    file.size <= 140 * 1024
   ) {
     return file;
   }
@@ -84,7 +96,7 @@ async function compressImageIfNeeded(file: File): Promise<File> {
     });
     URL.revokeObjectURL(objectUrl);
 
-    const maxDim = 800;
+    const maxDim = 640;
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
     const targetW = Math.max(1, Math.round(img.width * scale));
     const targetH = Math.max(1, Math.round(img.height * scale));
@@ -97,12 +109,12 @@ async function compressImageIfNeeded(file: File): Promise<File> {
 
     ctx.drawImage(img, 0, 0, targetW, targetH);
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/jpeg', 0.82)
+      canvas.toBlob(resolve, 'image/webp', 0.8)
     );
     if (!blob || blob.size >= file.size) return file;
 
-    return new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), {
-      type: 'image/jpeg',
+    return new File([blob], file.name.replace(/\.[^.]+$/, '.webp'), {
+      type: 'image/webp',
     });
   } catch {
     return file;

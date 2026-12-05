@@ -546,7 +546,7 @@ export function PosTerminal({
           <div className="rounded-3xl border border-[#EAEAE8] bg-white p-5 shadow-[0_2px_10px_rgba(17,17,17,0.03)] space-y-3">
             <div className="text-center pb-3 border-b border-dashed border-[#EAEAE8]">
               <p className="text-sm font-bold tracking-wide text-[#111111] uppercase">
-                TOKO AYAM &amp; TELUR
+                KANDANG AYAM BABEH
               </p>
               <p className="font-serif italic text-xs text-[#6B6B68]">
                 {branchName}

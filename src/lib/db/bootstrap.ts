@@ -332,12 +332,12 @@ async function seedDefaultsIfEmpty(): Promise<void> {
     await db.insert(expenseCategories).values({ name }).onConflictDoNothing();
   }
 
-  // 9. Seed default receipt settings
+  // 9. Seed default receipt settings (and upgrade legacy default name)
   const existingReceipt = await db.select().from(receiptSettings).limit(1);
   if (existingReceipt.length === 0) {
     await db.insert(receiptSettings).values({
       branchId: primaryBranch.id,
-      businessName: 'TOKO AYAM & TELUR',
+      businessName: 'KANDANG AYAM BABEH',
       logoUrl: '',
       showLogo: false,
       address: primaryBranch.address,
@@ -346,6 +346,15 @@ async function seedDefaultsIfEmpty(): Promise<void> {
       paperWidthMm: '58',
       updatedBy: ownerUser.id,
     });
+  } else {
+    for (const r of existingReceipt) {
+      if (r.businessName === 'TOKO AYAM & TELUR') {
+        await db
+          .update(receiptSettings)
+          .set({ businessName: 'KANDANG AYAM BABEH', updatedAt: new Date() })
+          .where(eq(receiptSettings.id, r.id));
+      }
+    }
   }
 }
 

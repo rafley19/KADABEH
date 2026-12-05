@@ -120,9 +120,9 @@ export function OwnerShell({
         <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-[#6B6B68]">
           Panel Owner
         </p>
-        <p className="text-xl font-bold tracking-tight text-[#111111] mt-1">
-          AYAM &amp; TELUR{' '}
-          <span className="font-serif italic font-normal">POS</span>
+        <p className="text-lg font-bold tracking-tight text-[#111111] mt-1 leading-tight">
+          KANDANG AYAM{' '}
+          <span className="font-serif italic font-normal">BABEH</span>
         </p>
       </div>
 
@@ -243,7 +243,8 @@ export function OwnerShell({
             <Menu className="h-4 w-4" />
           </button>
           <span className="text-sm font-bold text-[#111111]">
-            AYAM &amp; TELUR <span className="font-serif italic font-normal">POS</span>
+            KANDANG AYAM{' '}
+            <span className="font-serif italic font-normal">BABEH</span>
           </span>
           <Badge variant="default">Owner</Badge>
         </header>

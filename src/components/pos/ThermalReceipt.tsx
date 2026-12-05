@@ -19,7 +19,7 @@ export const DUMMY_RECEIPT_PREVIEW: ReceiptSnapshotData = {
   picName: 'Kasir 1',
   sessionNumber: 'SES-CBG01-PREVIEW',
   store: {
-    businessName: 'TOKO AYAM & TELUR',
+    businessName: 'KANDANG AYAM BABEH',
     logoUrl: '',
     showLogo: false,
     address: 'Jl. Contoh No. 123, Jakarta',

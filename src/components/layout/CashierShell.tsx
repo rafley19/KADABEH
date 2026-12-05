@@ -151,8 +151,8 @@ export function CashierShell({
           <div className="flex items-center gap-3">
             <div>
               <p className="text-base font-bold tracking-tight text-[#111111] leading-none">
-                AYAM &amp; TELUR{' '}
-                <span className="font-serif italic font-normal">Menu</span>
+                KANDANG AYAM{' '}
+                <span className="font-serif italic font-normal">BABEH</span>
               </p>
               <p className="text-xs text-[#6B6B68] mt-1 tabular-nums">
                 {session.branchName || 'Cabang Utama'} •{' '}

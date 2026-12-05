@@ -1,14 +1,16 @@
-import { and, asc, desc, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, ne, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
   inventory,
   inventoryMovements,
+  orderItems,
   productCategories,
   productPrices,
   products,
   productUnitConversions,
   productUnits,
+  purchaseItems,
 } from '@drizzle/schema';
 import { getDb } from '@/lib/db';
 import { ensureDatabaseBootstrapped } from '@/lib/db/bootstrap';
@@ -560,11 +562,21 @@ export async function createProductWithInitialSetup(input: CreateProductInput) {
 export async function updateProduct(input: {
   productId: string;
   name?: string;
+  sku?: string;
   categoryId?: string;
+  baseUnitId?: string;
   description?: string;
   photoUrl?: string;
   isActive?: boolean;
+  salePriceIdr?: string;
+  costWacIdr?: string;
+  stockQtyBase?: string;
   lowStockThresholdBase?: string;
+  extraUnits?: Array<{
+    unitId: string;
+    toBaseMultiplier: string;
+    salePriceIdr?: string;
+  }>;
   branchId?: string | null;
   actorUserId: string | null;
   ipAddress: string;
@@ -575,20 +587,41 @@ export async function updateProduct(input: {
   const [existing] = await db
     .select()
     .from(products)
-    .where(eq(products.id, input.productId))
+    .where(and(eq(products.id, input.productId), isNull(products.archivedAt)))
     .limit(1);
 
   if (!existing) {
     throw new NotFoundError('Produk tidak ditemukan.');
   }
 
+  const nextSku =
+    input.sku !== undefined && input.sku.trim() !== ''
+      ? input.sku.trim().toUpperCase()
+      : existing.sku;
+
+  if (nextSku !== existing.sku) {
+    const [dupSku] = await db
+      .select({ id: products.id })
+      .from(products)
+      .where(and(eq(products.sku, nextSku), ne(products.id, existing.id)))
+      .limit(1);
+    if (dupSku) {
+      throw new ConflictError('SKU_EXISTS', `SKU "${nextSku}" sudah digunakan produk lain.`);
+    }
+  }
+
+  const nextBaseUnitId = input.baseUnitId ?? existing.baseUnitId;
+  const targetBranchId = await resolveDefaultBranchId(input.branchId);
   const now = new Date();
+
   const updated = await db.transaction(async (tx) => {
     const [row] = await tx
       .update(products)
       .set({
         name: input.name !== undefined ? input.name.trim() : existing.name,
+        sku: nextSku,
         categoryId: input.categoryId ?? existing.categoryId,
+        baseUnitId: nextBaseUnitId,
         description:
           input.description !== undefined
             ? input.description.trim()
@@ -603,38 +636,247 @@ export async function updateProduct(input: {
       .where(eq(products.id, existing.id))
       .returning();
 
-    if (input.lowStockThresholdBase !== undefined) {
-      const thresh = new Decimal(input.lowStockThresholdBase || 0);
-      if (thresh.isNegative()) {
-        throw new ValidationError('Batas stok menipis tidak boleh negatif.');
-      }
-      const targetBranchId = await resolveDefaultBranchId(input.branchId);
+    // Ensure base unit conversion (1:1) stays aligned if baseUnitId changed
+    if (nextBaseUnitId !== existing.baseUnitId) {
       await tx
-        .update(inventory)
-        .set({
-          lowStockThresholdBase: thresh.toFixed(4),
-          updatedAt: now,
-        })
+        .update(productUnitConversions)
+        .set({ isDefaultSaleUnit: false })
+        .where(eq(productUnitConversions.productId, existing.id));
+
+      const [existingBaseConv] = await tx
+        .select()
+        .from(productUnitConversions)
         .where(
           and(
-            eq(inventory.productId, existing.id),
-            eq(inventory.branchId, targetBranchId)
+            eq(productUnitConversions.productId, existing.id),
+            eq(productUnitConversions.fromUnitId, nextBaseUnitId)
+          )
+        )
+        .limit(1);
+
+      if (existingBaseConv) {
+        await tx
+          .update(productUnitConversions)
+          .set({ toBaseMultiplier: '1.000000', isDefaultSaleUnit: true })
+          .where(eq(productUnitConversions.id, existingBaseConv.id));
+      } else {
+        await tx.insert(productUnitConversions).values({
+          productId: existing.id,
+          fromUnitId: nextBaseUnitId,
+          toBaseMultiplier: '1.000000',
+          isDefaultSaleUnit: true,
+        });
+      }
+    }
+
+    // Update sale price if provided & changed
+    if (input.salePriceIdr !== undefined && input.salePriceIdr.trim() !== '') {
+      const nextPrice = new Decimal(input.salePriceIdr);
+      if (nextPrice.isNegative()) {
+        throw new ValidationError('Harga jual tidak boleh negatif.');
+      }
+      const [currentPriceRow] = await tx
+        .select()
+        .from(productPrices)
+        .where(
+          and(
+            eq(productPrices.productId, existing.id),
+            eq(productPrices.unitId, nextBaseUnitId),
+            eq(productPrices.isActive, true)
+          )
+        )
+        .orderBy(desc(productPrices.effectiveFrom))
+        .limit(1);
+
+      const priceChanged =
+        !currentPriceRow ||
+        !new Decimal(currentPriceRow.salePriceIdr).equals(nextPrice);
+
+      if (priceChanged) {
+        await tx
+          .update(productPrices)
+          .set({ isActive: false, effectiveUntil: now })
+          .where(
+            and(
+              eq(productPrices.productId, existing.id),
+              eq(productPrices.unitId, nextBaseUnitId),
+              eq(productPrices.isActive, true)
+            )
+          );
+        await tx.insert(productPrices).values({
+          productId: existing.id,
+          unitId: nextBaseUnitId,
+          branchId: null,
+          salePriceIdr: nextPrice.toFixed(2),
+          isActive: true,
+          effectiveFrom: now,
+          createdBy: input.actorUserId,
+        });
+      }
+    }
+
+    // Update extra unit conversions & prices if submitted
+    if (input.extraUnits !== undefined) {
+      await tx
+        .delete(productUnitConversions)
+        .where(
+          and(
+            eq(productUnitConversions.productId, existing.id),
+            ne(productUnitConversions.fromUnitId, nextBaseUnitId)
           )
         );
+
+      for (const extra of input.extraUnits) {
+        if (!extra.unitId || extra.unitId === nextBaseUnitId) continue;
+        const mult = new Decimal(extra.toBaseMultiplier || 0);
+        if (mult.lte(0)) {
+          throw new ValidationError('Nilai konversi satuan tambahan harus lebih dari 0.');
+        }
+        await tx
+          .insert(productUnitConversions)
+          .values({
+            productId: existing.id,
+            fromUnitId: extra.unitId,
+            toBaseMultiplier: mult.toFixed(6),
+            isDefaultSaleUnit: false,
+          })
+          .onConflictDoNothing();
+
+        if (extra.salePriceIdr !== undefined && extra.salePriceIdr.trim() !== '') {
+          const extraPrice = new Decimal(extra.salePriceIdr);
+          if (extraPrice.gte(0)) {
+            await tx
+              .update(productPrices)
+              .set({ isActive: false, effectiveUntil: now })
+              .where(
+                and(
+                  eq(productPrices.productId, existing.id),
+                  eq(productPrices.unitId, extra.unitId),
+                  eq(productPrices.isActive, true)
+                )
+              );
+            await tx.insert(productPrices).values({
+              productId: existing.id,
+              unitId: extra.unitId,
+              branchId: null,
+              salePriceIdr: extraPrice.toFixed(2),
+              isActive: true,
+              effectiveFrom: now,
+              createdBy: input.actorUserId,
+            });
+          }
+        }
+      }
+    }
+
+    // Update inventory (stock, WAC cost, low threshold) atomically if any submitted
+    if (
+      input.stockQtyBase !== undefined ||
+      input.costWacIdr !== undefined ||
+      input.lowStockThresholdBase !== undefined
+    ) {
+      const locked = await tx.execute(
+        sql`SELECT id, qty_on_hand_base, wac_cost_per_base_unit_idr, low_stock_threshold_base
+            FROM inventory
+            WHERE branch_id = ${targetBranchId} AND product_id = ${existing.id}
+            FOR UPDATE`
+      );
+      const invRow = locked.rows[0] as
+        | {
+            id: string;
+            qty_on_hand_base: string;
+            wac_cost_per_base_unit_idr: string;
+            low_stock_threshold_base: string;
+          }
+        | undefined;
+
+      const prevQty = new Decimal(invRow?.qty_on_hand_base ?? '0');
+      const prevWac = new Decimal(invRow?.wac_cost_per_base_unit_idr ?? '0');
+      const prevThresh = new Decimal(invRow?.low_stock_threshold_base ?? '5');
+
+      const nextQty =
+        input.stockQtyBase !== undefined && input.stockQtyBase.trim() !== ''
+          ? new Decimal(input.stockQtyBase)
+          : prevQty;
+      const nextWac =
+        input.costWacIdr !== undefined && input.costWacIdr.trim() !== ''
+          ? new Decimal(input.costWacIdr)
+          : prevWac;
+      const nextThresh =
+        input.lowStockThresholdBase !== undefined &&
+        input.lowStockThresholdBase.trim() !== ''
+          ? new Decimal(input.lowStockThresholdBase)
+          : prevThresh;
+
+      if (nextQty.isNegative()) {
+        throw new ValidationError('Stok produk tidak boleh negatif.');
+      }
+      if (nextWac.isNegative()) {
+        throw new ValidationError('Harga modal (WAC) tidak boleh negatif.');
+      }
+      if (nextThresh.isNegative()) {
+        throw new ValidationError('Batas stok menipis tidak boleh negatif.');
+      }
+
+      let inventoryId = invRow?.id;
+      if (!inventoryId) {
+        const [createdInv] = await tx
+          .insert(inventory)
+          .values({
+            branchId: targetBranchId,
+            productId: existing.id,
+            qtyOnHandBase: nextQty.toFixed(4),
+            wacCostPerBaseUnitIdr: nextWac.toFixed(4),
+            lowStockThresholdBase: nextThresh.toFixed(4),
+          })
+          .returning();
+        inventoryId = createdInv.id;
+      } else {
+        await tx
+          .update(inventory)
+          .set({
+            qtyOnHandBase: nextQty.toFixed(4),
+            wacCostPerBaseUnitIdr: nextWac.toFixed(4),
+            lowStockThresholdBase: nextThresh.toFixed(4),
+            updatedAt: now,
+          })
+          .where(eq(inventory.id, inventoryId));
+      }
+
+      const qtyDelta = nextQty.minus(prevQty);
+      if (!qtyDelta.isZero()) {
+        await tx.insert(inventoryMovements).values({
+          branchId: targetBranchId,
+          productId: existing.id,
+          inventoryId,
+          movementType: 'owner_adjustment',
+          qtyDeltaBase: qtyDelta.toFixed(4),
+          qtyBeforeBase: prevQty.toFixed(4),
+          qtyAfterBase: nextQty.toFixed(4),
+          unitCostIdr: nextWac.toFixed(4),
+          referenceType: 'owner_product_edit',
+          referenceId: existing.id,
+          reason: 'Pembaruan stok dari edit produk',
+          actorUserId: input.actorUserId,
+        });
+      }
     }
 
     await logAudit(
       {
+        branchId: targetBranchId,
         actorUserId: input.actorUserId,
         action: 'PRODUCT_UPDATED',
         entityType: 'product',
         entityId: existing.id,
         beforeJson: {
           name: existing.name,
+          sku: existing.sku,
           isActive: existing.isActive,
         },
         afterJson: {
           name: row.name,
+          sku: row.sku,
           isActive: row.isActive,
         },
         ipAddress: input.ipAddress,
@@ -646,6 +888,89 @@ export async function updateProduct(input: {
   });
 
   return updated;
+}
+
+export async function deleteOrArchiveProduct(input: {
+  productId: string;
+  actorUserId: string | null;
+  ipAddress: string;
+}): Promise<{ id: string; name: string; mode: 'deleted' | 'archived' }> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const [existing] = await db
+    .select()
+    .from(products)
+    .where(and(eq(products.id, input.productId), isNull(products.archivedAt)))
+    .limit(1);
+
+  if (!existing) {
+    throw new NotFoundError('Produk tidak ditemukan atau sudah dihapus.');
+  }
+
+  const [hasOrder, hasPurchase] = await Promise.all([
+    db
+      .select({ id: orderItems.id })
+      .from(orderItems)
+      .where(eq(orderItems.productId, existing.id))
+      .limit(1),
+    db
+      .select({ id: purchaseItems.id })
+      .from(purchaseItems)
+      .where(eq(purchaseItems.productId, existing.id))
+      .limit(1),
+  ]);
+
+  const hasHistory = hasOrder.length > 0 || hasPurchase.length > 0;
+  const now = new Date();
+
+  await db.transaction(async (tx) => {
+    if (hasHistory) {
+      await tx
+        .update(products)
+        .set({
+          isActive: false,
+          archivedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(products.id, existing.id));
+
+      await tx
+        .update(productPrices)
+        .set({ isActive: false, effectiveUntil: now })
+        .where(eq(productPrices.productId, existing.id));
+    } else {
+      await tx
+        .delete(inventoryMovements)
+        .where(eq(inventoryMovements.productId, existing.id));
+      await tx.delete(inventory).where(eq(inventory.productId, existing.id));
+      await tx.delete(products).where(eq(products.id, existing.id));
+    }
+
+    await logAudit(
+      {
+        actorUserId: input.actorUserId,
+        action: hasHistory ? 'PRODUCT_ARCHIVED' : 'PRODUCT_DELETED',
+        entityType: 'product',
+        entityId: existing.id,
+        beforeJson: {
+          sku: existing.sku,
+          name: existing.name,
+        },
+        reason: hasHistory
+          ? 'Produk dihapus dari katalog aktif (histori transaksi tetap dijaga)'
+          : 'Produk dihapus permanen karena belum memiliki histori transaksi',
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+  });
+
+  return {
+    id: existing.id,
+    name: existing.name,
+    mode: hasHistory ? 'archived' : 'deleted',
+  };
 }
 
 export async function updateProductSalePrice(input: {

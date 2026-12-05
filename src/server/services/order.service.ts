@@ -829,7 +829,7 @@ export async function getReceiptData(
     picName: orderRow.picName,
     sessionNumber: orderRow.sessionNumber,
     store: {
-      businessName: fallbackSetting?.businessName || 'TOKO AYAM & TELUR',
+      businessName: fallbackSetting?.businessName || 'KANDANG AYAM BABEH',
       logoUrl: fallbackSetting?.logoUrl || '',
       showLogo: fallbackSetting?.showLogo ?? false,
       address: fallbackSetting?.address || orderRow.branchAddress,

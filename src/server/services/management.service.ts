@@ -275,7 +275,7 @@ export async function createBranch(input: {
 
     await tx.insert(receiptSettings).values({
       branchId: b.id,
-      businessName: 'TOKO AYAM & TELUR',
+      businessName: 'KANDANG AYAM BABEH',
       address: b.address,
       phone: b.phone,
       footerMessage: 'Terima kasih sudah berbelanja!',
@@ -590,7 +590,7 @@ export async function getReceiptSettingsForOwner() {
     row ?? {
       id: '',
       branchId: null,
-      businessName: 'TOKO AYAM & TELUR',
+      businessName: 'KANDANG AYAM BABEH',
       logoUrl: '',
       showLogo: false,
       address: '',
@@ -622,7 +622,7 @@ export async function updateReceiptSettingsForOwner(input: {
     const [updated] = await db
       .update(receiptSettings)
       .set({
-        businessName: input.businessName.trim() || 'TOKO AYAM & TELUR',
+        businessName: input.businessName.trim() || 'KANDANG AYAM BABEH',
         logoUrl: input.logoUrl.trim(),
         showLogo: input.showLogo,
         address: input.address.trim(),
@@ -639,7 +639,7 @@ export async function updateReceiptSettingsForOwner(input: {
     const [created] = await db
       .insert(receiptSettings)
       .values({
-        businessName: input.businessName.trim() || 'TOKO AYAM & TELUR',
+        businessName: input.businessName.trim() || 'KANDANG AYAM BABEH',
         logoUrl: input.logoUrl.trim(),
         showLogo: input.showLogo,
         address: input.address.trim(),

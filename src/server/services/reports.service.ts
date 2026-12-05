@@ -246,7 +246,7 @@ export async function getFinancialReport(input?: {
 export function buildFinancialReportCsv(report: FinancialReportData): string {
   const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [
-    'LAPORAN KEUANGAN TOKO AYAM & TELUR',
+    'LAPORAN KEUANGAN KANDANG AYAM BABEH',
     `Periode,${esc(report.range.from)},sampai,${esc(report.range.to)}`,
     '',
     'RINGKASAN,NOMINAL (IDR)',

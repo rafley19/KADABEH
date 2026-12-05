@@ -9,7 +9,7 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
-const MAX_INLINE_FALLBACK_BYTES = 350 * 1024; // 350 KB fallback if Blob is disabled/unavailable
+const MAX_INLINE_FALLBACK_BYTES = 500 * 1024; // 500 KB fallback if Blob is disabled/unavailable
 
 export type UploadFolder =
   | 'products'

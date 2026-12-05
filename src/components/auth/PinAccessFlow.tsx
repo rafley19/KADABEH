@@ -68,6 +68,22 @@ interface PicsResponse {
 export function PinAccessFlow() {
   const router = useRouter();
   const [step, setStep] = React.useState<Step>('pin');
+  const [splashPhase, setSplashPhase] = React.useState<
+    'visible' | 'fading' | 'done'
+  >('visible');
+
+  React.useEffect(() => {
+    const fadeTimer = setTimeout(() => {
+      setSplashPhase('fading');
+    }, 2200);
+    const doneTimer = setTimeout(() => {
+      setSplashPhase('done');
+    }, 2700);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(doneTimer);
+    };
+  }, []);
 
   // Shared UI states
   const [loading, setLoading] = React.useState(false);
@@ -326,18 +342,51 @@ export function PinAccessFlow() {
     }
   };
 
+  if (splashPhase !== 'done') {
+    return (
+      <main
+        onClick={() => setSplashPhase('done')}
+        className="min-h-screen bg-[#F5F5F4] flex flex-col items-center justify-center px-6 cursor-pointer select-none"
+      >
+        <div
+          className={`flex flex-col items-center text-center transition-all duration-500 ${
+            splashPhase === 'fading'
+              ? 'opacity-0 scale-95'
+              : 'opacity-100 scale-100 animate-kandang-splash'
+          }`}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo-kandang-babeh.png"
+            alt="Logo Kandang Ayam Babeh"
+            className="w-56 sm:w-64 h-auto object-contain drop-shadow-[0_12px_28px_rgba(17,17,17,0.08)]"
+          />
+          <p className="mt-5 text-[11px] font-medium uppercase tracking-[0.26em] text-[#6B6B68]">
+            Sistem Kasir &amp; Operasional Toko
+          </p>
+        </div>
+      </main>
+    );
+  }
+
   return (
-    <main className="min-h-screen bg-[#F5F5F4] flex flex-col items-center justify-center px-4 py-10">
+    <main className="min-h-screen bg-[#F5F5F4] flex flex-col items-center justify-center px-4 py-10 animate-kandang-content">
       <div className="w-full max-w-[440px]">
         {/* Editorial Brand Header */}
         <header className="text-center mb-7">
-          <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-[#6B6B68] mb-2">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo-kandang-babeh.png"
+            alt="Kandang Ayam Babeh"
+            className="w-16 h-auto mx-auto mb-3 object-contain"
+          />
+          <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-[#6B6B68] mb-1.5">
             Sistem Kasir &amp; Operasional Toko
           </p>
-          <h1 className="text-3xl font-bold tracking-tight text-[#111111]">
-            AYAM &amp; TELUR{' '}
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111]">
+            KANDANG AYAM{' '}
             <span className="font-serif italic font-normal text-[#111111]">
-              POS
+              BABEH
             </span>
           </h1>
         </header>
@@ -347,15 +396,10 @@ export function PinAccessFlow() {
           {/* Step 1: PIN Entry */}
           {step === 'pin' && (
             <form onSubmit={handleVerifyPin} className="space-y-5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-semibold text-[#111111]">
-                    Masukkan PIN Akses
-                  </h2>
-                  <p className="text-sm text-[#6B6B68] mt-0.5">
-                    Gunakan PIN Owner atau PIN Karyawan Cabang Anda.
-                  </p>
-                </div>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold text-[#111111]">
+                  Masukkan PIN Akses
+                </h2>
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#F5F5F4] border border-[#EAEAE8]">
                   <KeyRound className="h-4 w-4 text-[#111111]" />
                 </span>
@@ -615,7 +659,7 @@ export function PinAccessFlow() {
                     id="owner-email"
                     type="email"
                     autoComplete="email"
-                    placeholder="owner@ayamtelur.local"
+                    placeholder="emailanda@gmail.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     disabled={loading}
