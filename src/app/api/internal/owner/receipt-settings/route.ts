@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 
 const receiptSchema = z.object({
   businessName: z.string().trim().min(2).max(120),
-  logoUrl: z.string().max(600000).default(''),
+  logoUrl: z.string().max(1500000).default(''),
   showLogo: z.boolean().default(false),
   address: z.string().max(300).default(''),
   phone: z.string().max(40).default(''),

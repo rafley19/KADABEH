@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   Tag,
+  Trash2,
   X,
 } from 'lucide-react';
 import { apiFetch, apiUploadImage, ApiClientError } from '@/lib/utils/api-client';
@@ -31,6 +32,12 @@ function formatQty(val: string): string {
   const n = Number(val);
   if (!Number.isFinite(n)) return '0';
   return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function formatWholeMoney(val: string | number): string {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0';
+  return String(Math.round(n));
 }
 
 export default function OwnerProductsPage() {
@@ -66,9 +73,16 @@ export default function OwnerProductsPage() {
   const [initialCostWacIdr, setInitialCostWacIdr] = React.useState('');
   const [initialStockBase, setInitialStockBase] = React.useState('10');
   const [lowStockThresholdBase, setLowStockThresholdBase] = React.useState('5');
+  const [isActive, setIsActive] = React.useState(true);
   const [extraUnitId, setExtraUnitId] = React.useState('');
   const [extraUnitMultiplier, setExtraUnitMultiplier] = React.useState('');
   const [extraUnitPrice, setExtraUnitPrice] = React.useState('');
+
+  // Delete Confirmation Modal
+  const [deleteTarget, setDeleteTarget] =
+    React.useState<OwnerProductView | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
+  const [actionNotice, setActionNotice] = React.useState<string | null>(null);
 
   // Quick Add Category Modal
   const [catModalOpen, setCatModalOpen] = React.useState(false);
@@ -116,6 +130,7 @@ export default function OwnerProductsPage() {
     setInitialCostWacIdr('');
     setInitialStockBase('10');
     setLowStockThresholdBase('5');
+    setIsActive(true);
     setExtraUnitId('');
     setExtraUnitMultiplier('');
     setExtraUnitPrice('');
@@ -124,6 +139,11 @@ export default function OwnerProductsPage() {
   };
 
   const openEditModal = (prod: OwnerProductView) => {
+    const baseOpt =
+      prod.saleOptions.find((o) => o.unitId === prod.baseUnitId) ??
+      prod.saleOptions[0];
+    const extraOpt = prod.saleOptions.find((o) => o.unitId !== prod.baseUnitId);
+
     setEditingProduct(prod);
     setName(prod.name);
     setSku(prod.sku);
@@ -131,7 +151,20 @@ export default function OwnerProductsPage() {
     setBaseUnitId(prod.baseUnitId);
     setDescription(prod.description);
     setPhotoUrl(prod.photoUrl);
+    setSalePriceIdr(baseOpt ? formatWholeMoney(baseOpt.salePriceIdr) : '');
+    setInitialCostWacIdr(formatWholeMoney(prod.wacCostPerBaseUnitIdr));
+    setInitialStockBase(formatQty(prod.qtyOnHandBase));
     setLowStockThresholdBase(formatQty(prod.lowStockThresholdBase));
+    setIsActive(prod.isActive);
+    setExtraUnitId(extraOpt?.unitId ?? '');
+    setExtraUnitMultiplier(
+      extraOpt ? formatQty(extraOpt.toBaseMultiplier) : ''
+    );
+    setExtraUnitPrice(
+      extraOpt && Number(extraOpt.salePriceIdr) > 0
+        ? formatWholeMoney(extraOpt.salePriceIdr)
+        : ''
+    );
     setFormError(null);
     setModalOpen(true);
   };
@@ -166,6 +199,27 @@ export default function OwnerProductsPage() {
       return;
     }
 
+    const cleanSale = salePriceIdr.replace(/[^\d]/g, '');
+    if (!cleanSale) {
+      setFormError('Harga jual wajib diisi.');
+      return;
+    }
+
+    const extraUnits =
+      extraUnitId && extraUnitMultiplier.trim()
+        ? [
+            {
+              unitId: extraUnitId,
+              toBaseMultiplier: extraUnitMultiplier.replace(',', '.').trim(),
+              ...(extraUnitPrice.replace(/[^\d]/g, '')
+                ? { salePriceIdr: extraUnitPrice.replace(/[^\d]/g, '') }
+                : {}),
+            },
+          ]
+        : editingProduct
+          ? []
+          : undefined;
+
     setSubmitting(true);
     try {
       if (editingProduct) {
@@ -173,33 +227,21 @@ export default function OwnerProductsPage() {
           method: 'PATCH',
           body: JSON.stringify({
             name: name.trim(),
+            sku: sku.trim(),
             categoryId,
+            baseUnitId,
             description: description.trim(),
             photoUrl: photoUrl.trim(),
-            lowStockThresholdBase: lowStockThresholdBase.replace(',', '.') || '5',
+            isActive,
+            salePriceIdr: cleanSale,
+            costWacIdr: initialCostWacIdr.replace(/[^\d]/g, '') || '0',
+            stockQtyBase: initialStockBase.replace(',', '.').trim() || '0',
+            lowStockThresholdBase:
+              lowStockThresholdBase.replace(',', '.').trim() || '5',
+            extraUnits,
           }),
         });
       } else {
-        const cleanSale = salePriceIdr.replace(/[^\d]/g, '');
-        if (!cleanSale) {
-          setFormError('Harga jual wajib diisi.');
-          setSubmitting(false);
-          return;
-        }
-
-        const extraUnits =
-          extraUnitId && extraUnitMultiplier.trim()
-            ? [
-                {
-                  unitId: extraUnitId,
-                  toBaseMultiplier: extraUnitMultiplier.replace(',', '.').trim(),
-                  ...(extraUnitPrice.replace(/[^\d]/g, '')
-                    ? { salePriceIdr: extraUnitPrice.replace(/[^\d]/g, '') }
-                    : {}),
-                },
-              ]
-            : undefined;
-
         await apiFetch('/api/internal/owner/products', {
           method: 'POST',
           body: JSON.stringify({
@@ -245,6 +287,42 @@ export default function OwnerProductsPage() {
           ? err.message
           : 'Gagal mengubah status produk.'
       );
+    }
+  };
+
+  const handleConfirmDeleteProduct = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setErrorMsg(null);
+    setActionNotice(null);
+    try {
+      const res = await apiFetch<{
+        id: string;
+        name: string;
+        mode: 'deleted' | 'archived';
+      }>(`/api/internal/owner/products/${deleteTarget.id}`, {
+        method: 'DELETE',
+      });
+      setActionNotice(
+        res.mode === 'archived'
+          ? `Produk "${res.name}" diarsipkan & dihapus dari katalog aktif karena sudah memiliki riwayat transaksi/pembelian.`
+          : `Produk "${res.name}" berhasil dihapus permanen.`
+      );
+      if (editingProduct?.id === deleteTarget.id) {
+        setModalOpen(false);
+        setEditingProduct(null);
+      }
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus produk.'
+      );
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -369,6 +447,22 @@ export default function OwnerProductsPage() {
         <div className="flex items-start gap-2.5 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-4 py-3 text-sm text-[#991B1B]">
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {actionNotice && (
+        <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#D1FAE5] bg-[#ECFDF5] px-4 py-3 text-sm text-[#065F46]">
+          <div className="flex items-start gap-2">
+            <Check className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{actionNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-xs font-medium underline underline-offset-2 shrink-0"
+          >
+            Tutup
+          </button>
         </div>
       )}
 
@@ -503,7 +597,7 @@ export default function OwnerProductsPage() {
                         : 'Stok Aman'}
                   </Badge>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       type="button"
                       variant="outline"
@@ -520,6 +614,16 @@ export default function OwnerProductsPage() {
                       onClick={() => void handleToggleActive(prod)}
                     >
                       {prod.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDeleteTarget(prod)}
+                      className="text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                      title="Hapus produk"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </div>
                 </div>
@@ -544,7 +648,7 @@ export default function OwnerProductsPage() {
                 </h2>
                 <p className="text-xs text-[#6B6B68] mt-0.5">
                   {editingProduct
-                    ? 'Perubahan harga jual dapat dilakukan di menu Harga Produk, dan stok di menu Stok Produk.'
+                    ? 'Ubah seluruh informasi produk, foto, harga jual, modal, stok, atau satuan.'
                     : 'Produk langsung tersedia di katalog Kasir setelah disimpan.'}
                 </p>
               </div>
@@ -572,29 +676,42 @@ export default function OwnerProductsPage() {
                     <ImagePlus className="h-5 w-5" />
                   </div>
                 )}
-                <div className="flex-1 space-y-1">
-                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-3.5 py-1.5 text-xs font-medium text-[#111111] hover:bg-[#F0F0ED]">
-                    {uploadingPhoto ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Mengunggah...
-                      </>
-                    ) : (
-                      <>
-                        <ImagePlus className="h-3.5 w-3.5" />
-                        {photoUrl ? 'Ganti Foto Produk' : 'Upload Foto (Opsional)'}
-                      </>
+                <div className="flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-3.5 py-1.5 text-xs font-medium text-[#111111] hover:bg-[#F0F0ED]">
+                      {uploadingPhoto ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Mengunggah...
+                        </>
+                      ) : (
+                        <>
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          {photoUrl ? 'Ganti Foto Produk' : 'Upload Foto (Opsional)'}
+                        </>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        disabled={uploadingPhoto || submitting}
+                        onChange={handlePhotoUpload}
+                      />
+                    </label>
+                    {photoUrl && (
+                      <button
+                        type="button"
+                        disabled={uploadingPhoto || submitting}
+                        onClick={() => setPhotoUrl('')}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#FEE2E2] bg-[#FEF2F2] px-3 py-1.5 text-xs font-medium text-[#991B1B] hover:bg-[#FEE2E2]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Hapus Foto
+                      </button>
                     )}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      className="hidden"
-                      disabled={uploadingPhoto || submitting}
-                      onChange={handlePhotoUpload}
-                    />
-                  </label>
+                  </div>
                   <p className="text-[11px] text-[#9A9A95]">
-                    JPG/PNG/WebP maks. 5 MB (Vercel Blob). Boleh dikosongkan.
+                    JPG/PNG/WebP (otomatis dikompresi). Boleh dikosongkan.
                   </p>
                 </div>
               </div>
@@ -631,168 +748,166 @@ export default function OwnerProductsPage() {
                   </select>
                 </div>
 
-                {!editingProduct ? (
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                    {editingProduct ? 'SKU Produk' : 'SKU (Kosongkan = Otomatis)'}
+                  </label>
+                  <Input
+                    value={sku}
+                    onChange={(e) => setSku(e.target.value.toUpperCase())}
+                    placeholder="Contoh: AYM-001"
+                    disabled={submitting}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                    Satuan Dasar *
+                  </label>
+                  <select
+                    value={baseUnitId}
+                    onChange={(e) => setBaseUnitId(e.target.value)}
+                    disabled={submitting}
+                    className="h-11 w-full rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3.5 text-sm text-[#111111] focus:border-[#111111] focus:bg-white focus:outline-none"
+                  >
+                    {meta.units.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.code})
+                        {u.allowDecimal ? ' — bisa desimal' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                    Harga Jual per Satuan Dasar (Rp) *
+                  </label>
+                  <Input
+                    inputMode="numeric"
+                    value={salePriceIdr}
+                    onChange={(e) =>
+                      setSalePriceIdr(e.target.value.replace(/[^\d]/g, ''))
+                    }
+                    placeholder="38000"
+                    className="tabular-nums"
+                    required
+                    disabled={submitting}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                    {editingProduct ? 'Harga Modal / HPP (Rp)' : 'Harga Modal / HPP Awal (Rp)'}
+                  </label>
+                  <Input
+                    inputMode="numeric"
+                    value={initialCostWacIdr}
+                    onChange={(e) =>
+                      setInitialCostWacIdr(e.target.value.replace(/[^\d]/g, ''))
+                    }
+                    placeholder="32000"
+                    className="tabular-nums"
+                    disabled={submitting}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                      SKU (Kosongkan = Otomatis)
+                      {editingProduct ? 'Stok Saat Ini' : 'Stok Awal'}
                     </label>
                     <Input
-                      value={sku}
-                      onChange={(e) => setSku(e.target.value.toUpperCase())}
-                      placeholder="Contoh: AYM-001"
-                      disabled={submitting}
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                      Batas Stok Menipis ({editingProduct.baseUnitCode})
-                    </label>
-                    <Input
-                      value={lowStockThresholdBase}
-                      onChange={(e) => setLowStockThresholdBase(e.target.value)}
+                      inputMode="decimal"
+                      value={initialStockBase}
+                      onChange={(e) => setInitialStockBase(e.target.value)}
+                      placeholder="20"
                       className="tabular-nums"
                       disabled={submitting}
                     />
                   </div>
-                )}
+                  <div>
+                    <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                      Batas Menipis
+                    </label>
+                    <Input
+                      inputMode="decimal"
+                      value={lowStockThresholdBase}
+                      onChange={(e) => setLowStockThresholdBase(e.target.value)}
+                      placeholder="5"
+                      className="tabular-nums"
+                      disabled={submitting}
+                    />
+                  </div>
+                </div>
               </div>
 
-              {!editingProduct && (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                        Satuan Dasar *
-                      </label>
-                      <select
-                        value={baseUnitId}
-                        onChange={(e) => setBaseUnitId(e.target.value)}
-                        disabled={submitting}
-                        className="h-11 w-full rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3.5 text-sm text-[#111111] focus:border-[#111111] focus:bg-white focus:outline-none"
-                      >
-                        {meta.units.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.name} ({u.code})
-                            {u.allowDecimal ? ' — bisa desimal' : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                        Harga Jual per Satuan Dasar (Rp) *
-                      </label>
-                      <Input
-                        inputMode="numeric"
-                        value={salePriceIdr}
-                        onChange={(e) =>
-                          setSalePriceIdr(e.target.value.replace(/[^\d]/g, ''))
-                        }
-                        placeholder="38000"
-                        className="tabular-nums"
-                        required
-                        disabled={submitting}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                        Harga Modal / HPP Awal (Rp)
-                      </label>
-                      <Input
-                        inputMode="numeric"
-                        value={initialCostWacIdr}
-                        onChange={(e) =>
-                          setInitialCostWacIdr(
-                            e.target.value.replace(/[^\d]/g, '')
-                          )
-                        }
-                        placeholder="32000"
-                        className="tabular-nums"
-                        disabled={submitting}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                          Stok Awal
-                        </label>
-                        <Input
-                          inputMode="decimal"
-                          value={initialStockBase}
-                          onChange={(e) => setInitialStockBase(e.target.value)}
-                          placeholder="20"
-                          className="tabular-nums"
-                          disabled={submitting}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                          Batas Menipis
-                        </label>
-                        <Input
-                          inputMode="decimal"
-                          value={lowStockThresholdBase}
-                          onChange={(e) =>
-                            setLowStockThresholdBase(e.target.value)
-                          }
-                          placeholder="5"
-                          className="tabular-nums"
-                          disabled={submitting}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Optional Secondary Unit Conversion */}
-                  <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-2.5">
+              {editingProduct && (
+                <label className="flex items-center justify-between rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-4 py-3 cursor-pointer">
+                  <div>
                     <p className="text-xs font-semibold text-[#111111]">
-                      Satuan Jual Tambahan (Opsional)
+                      Status Produk Aktif
                     </p>
                     <p className="text-[11px] text-[#6B6B68]">
-                      Contoh: Produk dasar <strong>butir</strong>, tambah satuan{' '}
-                      <strong>tray</strong> dengan konversi <strong>30</strong>{' '}
-                      butir per tray.
+                      Jika nonaktif, produk disembunyikan dari layar Kasir.
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <select
-                        value={extraUnitId}
-                        onChange={(e) => setExtraUnitId(e.target.value)}
-                        disabled={submitting}
-                        className="h-10 rounded-xl border border-[#EAEAE8] bg-white px-3 text-xs text-[#111111]"
-                      >
-                        <option value="">Tidak ada</option>
-                        {meta.units
-                          .filter((u) => u.id !== baseUnitId)
-                          .map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.name} ({u.code})
-                            </option>
-                          ))}
-                      </select>
-                      <Input
-                        value={extraUnitMultiplier}
-                        onChange={(e) => setExtraUnitMultiplier(e.target.value)}
-                        placeholder="Isi dlm satuan dasar"
-                        className="h-10 text-xs tabular-nums bg-white"
-                        disabled={!extraUnitId || submitting}
-                      />
-                      <Input
-                        value={extraUnitPrice}
-                        onChange={(e) =>
-                          setExtraUnitPrice(e.target.value.replace(/[^\d]/g, ''))
-                        }
-                        placeholder="Harga khusus (opsional)"
-                        className="h-10 text-xs tabular-nums bg-white"
-                        disabled={!extraUnitId || submitting}
-                      />
-                    </div>
                   </div>
-                </>
+                  <input
+                    type="checkbox"
+                    checked={isActive}
+                    onChange={(e) => setIsActive(e.target.checked)}
+                    disabled={submitting}
+                    className="h-4 w-4 accent-[#111111]"
+                  />
+                </label>
               )}
+
+              {/* Optional Secondary Unit Conversion */}
+              <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-2.5">
+                <p className="text-xs font-semibold text-[#111111]">
+                  Satuan Jual Tambahan (Opsional)
+                </p>
+                <p className="text-[11px] text-[#6B6B68]">
+                  Contoh: Produk dasar <strong>butir</strong>, tambah satuan{' '}
+                  <strong>tray</strong> dengan konversi <strong>30</strong>{' '}
+                  butir per tray.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <select
+                    value={extraUnitId}
+                    onChange={(e) => setExtraUnitId(e.target.value)}
+                    disabled={submitting}
+                    className="h-10 rounded-xl border border-[#EAEAE8] bg-white px-3 text-xs text-[#111111]"
+                  >
+                    <option value="">Tidak ada</option>
+                    {meta.units
+                      .filter((u) => u.id !== baseUnitId)
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.code})
+                        </option>
+                      ))}
+                  </select>
+                  <Input
+                    value={extraUnitMultiplier}
+                    onChange={(e) => setExtraUnitMultiplier(e.target.value)}
+                    placeholder="Isi dlm satuan dasar"
+                    className="h-10 text-xs tabular-nums bg-white"
+                    disabled={!extraUnitId || submitting}
+                  />
+                  <Input
+                    value={extraUnitPrice}
+                    onChange={(e) =>
+                      setExtraUnitPrice(e.target.value.replace(/[^\d]/g, ''))
+                    }
+                    placeholder="Harga khusus (opsional)"
+                    className="h-10 text-xs tabular-nums bg-white"
+                    disabled={!extraUnitId || submitting}
+                  />
+                </div>
+              </div>
 
               <div>
                 <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
@@ -813,28 +928,44 @@ export default function OwnerProductsPage() {
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setModalOpen(false)}
-                  disabled={submitting}
-                >
-                  Batal
-                </Button>
-                <Button type="submit" disabled={submitting || uploadingPhoto}>
-                  {submitting ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Menyimpan...
-                    </>
-                  ) : (
-                    <>
-                      <Check className="h-4 w-4" />
-                      {editingProduct ? 'Simpan Perubahan' : 'Simpan Produk'}
-                    </>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <div>
+                  {editingProduct && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setDeleteTarget(editingProduct)}
+                      disabled={submitting}
+                      className="text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Hapus Produk
+                    </Button>
                   )}
-                </Button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setModalOpen(false)}
+                    disabled={submitting}
+                  >
+                    Batal
+                  </Button>
+                  <Button type="submit" disabled={submitting || uploadingPhoto}>
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Menyimpan...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="h-4 w-4" />
+                        {editingProduct ? 'Simpan Perubahan' : 'Simpan Produk'}
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
             </form>
           </div>
@@ -884,6 +1015,63 @@ export default function OwnerProductsPage() {
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Produk */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#111111]/40 backdrop-blur-[1px]"
+            onClick={() => !deleting && setDeleteTarget(null)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FEF2F2] text-[#991B1B]">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-[#111111]">
+                  Hapus Produk &ldquo;{deleteTarget.name}&rdquo;?
+                </h2>
+                <p className="text-xs text-[#6B6B68] mt-1 leading-relaxed">
+                  Produk yang belum pernah masuk transaksi atau pembelian akan
+                  dihapus permanen. Jika sudah memiliki riwayat transaksi, produk
+                  akan diarsipkan dan disembunyikan dari katalog agar laporan
+                  keuangan tetap akurat.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleConfirmDeleteProduct()}
+                disabled={deleting}
+                className="bg-[#991B1B] text-white hover:bg-[#7F1D1D]"
+              >
+                {deleting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Menghapus...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    Ya, Hapus Produk
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
         </div>
       )}

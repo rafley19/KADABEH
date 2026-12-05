@@ -29,7 +29,7 @@ interface ReceiptSettingsData {
 
 export default function OwnerReceiptSettingsPage() {
   const [form, setForm] = React.useState<ReceiptSettingsData>({
-    businessName: 'TOKO AYAM & TELUR',
+    businessName: 'KANDANG AYAM BABEH',
     logoUrl: '',
     showLogo: false,
     address: '',
@@ -54,7 +54,7 @@ export default function OwnerReceiptSettingsPage() {
         if (!active) return;
         if (res.settings) {
           setForm({
-            businessName: res.settings.businessName || 'TOKO AYAM & TELUR',
+            businessName: res.settings.businessName || 'KANDANG AYAM BABEH',
             logoUrl: res.settings.logoUrl || '',
             showLogo: Boolean(res.settings.showLogo),
             address: res.settings.address || '',

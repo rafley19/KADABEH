@@ -1,7 +1,15 @@
 'use client';
 
 import * as React from 'react';
-import { AlertCircle, CheckCircle2, KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  KeyRound,
+  Lock,
+  Mail,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,11 +22,32 @@ import {
 } from '@/components/ui/card';
 
 export default function OwnerSettingsPage() {
+  const [fullName, setFullName] = React.useState('');
+  const [email, setEmail] = React.useState('');
   const [newOwnerPin, setNewOwnerPin] = React.useState('');
   const [newPassword, setNewPassword] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await apiFetch<{
+          profile: { fullName: string; email: string | null };
+        }>('/api/internal/owner/settings/security');
+        if (!active) return;
+        setFullName(res.profile.fullName || '');
+        setEmail(res.profile.email || '');
+      } catch {
+        // Non-blocking fallback
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,8 +55,13 @@ export default function OwnerSettingsPage() {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    if (!newOwnerPin.trim() && !newPassword.trim()) {
-      setErrorMsg('Isi PIN Owner baru atau Password baru terlebih dahulu.');
+    if (
+      !fullName.trim() &&
+      !email.trim() &&
+      !newOwnerPin.trim() &&
+      !newPassword.trim()
+    ) {
+      setErrorMsg('Isi perubahan akun Owner terlebih dahulu.');
       return;
     }
 
@@ -36,18 +70,22 @@ export default function OwnerSettingsPage() {
       await apiFetch('/api/internal/owner/settings/security', {
         method: 'POST',
         body: JSON.stringify({
+          fullName: fullName.trim() || undefined,
+          email: email.trim() || undefined,
           newOwnerPin: newOwnerPin.trim() || undefined,
           newPassword: newPassword.trim() || undefined,
         }),
       });
       setNewOwnerPin('');
       setNewPassword('');
-      setSuccessMsg('Pengaturan keamanan Owner berhasil diperbarui.');
+      setSuccessMsg(
+        'Profil, email, PIN, dan/atau password Owner berhasil diperbarui.'
+      );
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
           ? err.message
-          : 'Gagal memperbarui keamanan Owner.'
+          : 'Gagal memperbarui akun Owner.'
       );
     } finally {
       setSaving(false);
@@ -70,15 +108,44 @@ export default function OwnerSettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4" />
-            Keamanan PIN &amp; Password Owner
+            Akun Owner (Nama, Email, PIN &amp; Password)
           </CardTitle>
           <CardDescription>
-            Disimpan dalam bentuk hash aman (`bcryptjs`). Perubahan langsung
-            berlaku pada login berikutnya.
+            Ubah email login, nama Owner, PIN akses, atau password langsung di
+            sini. Perubahan langsung aktif pada login berikutnya.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSave} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                  <User className="inline h-3.5 w-3.5 mr-1" />
+                  Nama Owner
+                </label>
+                <Input
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Nama Anda"
+                  disabled={saving}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                  <Mail className="inline h-3.5 w-3.5 mr-1" />
+                  Email Login Owner
+                </label>
+                <Input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="emailanda@gmail.com"
+                  disabled={saving}
+                />
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
                 <KeyRound className="inline h-3.5 w-3.5 mr-1" />
@@ -126,7 +193,7 @@ export default function OwnerSettingsPage() {
             )}
 
             <Button type="submit" disabled={saving}>
-              {saving ? 'Menyimpan...' : 'Simpan Keamanan Owner'}
+              {saving ? 'Menyimpan...' : 'Simpan Pengaturan Owner'}
             </Button>
           </form>
         </CardContent>

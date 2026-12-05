@@ -16,9 +16,9 @@ const playfair = Playfair_Display({
 });
 
 export const metadata: Metadata = {
-  title: 'POS & Manajemen Toko Ayam & Telur',
+  title: 'KANDANG AYAM BABEH — POS & Manajemen Toko',
   description:
-    'Aplikasi kasir (POS) dan manajemen operasional mandiri untuk toko ayam dan telur.',
+    'Aplikasi kasir (POS) dan manajemen operasional mandiri untuk Kandang Ayam Babeh.',
 };
 
 export default function RootLayout({
