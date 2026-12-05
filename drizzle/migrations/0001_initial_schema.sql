@@ -493,7 +493,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 CREATE TABLE IF NOT EXISTS receipt_settings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   branch_id UUID REFERENCES branches(id) ON DELETE CASCADE,
-  business_name TEXT NOT NULL DEFAULT 'TOKO AYAM & TELUR',
+  business_name TEXT NOT NULL DEFAULT 'KANDANG AYAM BABEH',
   logo_url TEXT NOT NULL DEFAULT '',
   show_logo BOOLEAN NOT NULL DEFAULT FALSE,
   address TEXT NOT NULL DEFAULT '',
