@@ -1143,13 +1143,17 @@ export async function deleteOrdersForOwner(input: {
           const meta = orderBranchMap.get(item.orderId);
           if (!meta) continue;
           const locked = await tx.execute(
-            sql`SELECT id, qty_on_hand_base
+            sql`SELECT id, qty_on_hand_base, wac_cost_per_base_unit_idr
                 FROM inventory
                 WHERE branch_id = ${meta.branchId} AND product_id = ${item.productId}
                 FOR UPDATE`
           );
           const invRow = locked.rows[0] as
-            | { id: string; qty_on_hand_base: string }
+            | {
+                id: string;
+                qty_on_hand_base: string;
+                wac_cost_per_base_unit_idr: string;
+              }
             | undefined;
           if (!invRow) continue;
 
@@ -1168,10 +1172,12 @@ export async function deleteOrdersForOwner(input: {
           await tx.insert(inventoryMovements).values({
             branchId: meta.branchId,
             productId: item.productId,
+            inventoryId: invRow.id,
             movementType: 'owner_adjustment',
             qtyDeltaBase: delta.toFixed(4),
             qtyBeforeBase: before.toFixed(4),
             qtyAfterBase: after.toFixed(4),
+            unitCostIdr: invRow.wac_cost_per_base_unit_idr,
             referenceType: 'order_delete',
             referenceId: item.orderId,
             reason: `Pengembalian stok dari penghapusan transaksi #${meta.orderNumber}`,
