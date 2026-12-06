@@ -491,9 +491,19 @@ export function PosTerminal({
                         </p>
                         <p className="text-[11px] text-[#8A8A85] line-clamp-1 tabular-nums">
                           {isConvertedUnit
-                            ? activeOpt.unitCode === 'butir'
-                              ? '1 butir = 1 butir'
-                              : `1 ${activeOpt.unitCode} = ${formatQty(activeOpt.toBaseMultiplier)} ${prod.baseUnitCode}`
+                            ? prod.baseUnitCode === 'kg' &&
+                              activeOpt.unitCode === 'butir'
+                              ? `1 kg = ${(() => {
+                                  const m = Number(activeOpt.toBaseMultiplier);
+                                  if (!Number.isFinite(m) || m <= 0) return '-';
+                                  const inv = 1 / m;
+                                  return Math.abs(inv - Math.round(inv)) < 0.02
+                                    ? String(Math.round(inv))
+                                    : Number(inv.toFixed(2)).toString();
+                                })()} butir`
+                              : activeOpt.unitCode === 'butir'
+                                ? '1 butir = 1 butir'
+                                : `1 ${activeOpt.unitCode} = ${formatQty(activeOpt.toBaseMultiplier)} ${prod.baseUnitCode}`
                             : prod.description || prod.categoryName}
                         </p>
                       </div>
