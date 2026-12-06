@@ -511,10 +511,7 @@ export async function createProductWithInitialSetup(input: CreateProductInput) {
           continue;
         }
 
-        const mult =
-          unitCode === 'butir'
-            ? new Decimal(1)
-            : new Decimal(extra.toBaseMultiplier || 0);
+        const mult = new Decimal(extra.toBaseMultiplier || 0);
         if (mult.lte(0)) {
           throw new ValidationError('Nilai konversi satuan harus lebih dari 0.');
         }
@@ -805,10 +802,7 @@ export async function updateProduct(input: {
           continue;
         }
 
-        const mult =
-          unitCode === 'butir'
-            ? new Decimal(1)
-            : new Decimal(extra.toBaseMultiplier || 0);
+        const mult = new Decimal(extra.toBaseMultiplier || 0);
         if (mult.lte(0)) {
           throw new ValidationError('Nilai konversi satuan tambahan harus lebih dari 0.');
         }
