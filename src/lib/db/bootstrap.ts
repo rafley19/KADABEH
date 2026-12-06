@@ -43,6 +43,10 @@ async function runInitialMigrationIfNeeded(): Promise<void> {
           CHECK (auth_method IN ('owner_pin', 'branch_employee_pin', 'owner_direct'));
       `);
     }
+    // Idempotent upgrade: ensure employee_profiles has archived_at for resigned/deleted staff
+    await pool.query(
+      `ALTER TABLE employee_profiles ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;`
+    );
     return;
   }
 

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
@@ -11,12 +11,15 @@ import {
   inventoryMovements,
   orderItems,
   orders,
+  paymentAdjustments,
   payments,
   productPrices,
   products,
   productUnitConversions,
   productUnits,
   receiptSettings,
+  transactionIssueReports,
+  transactionRevisions,
 } from '@drizzle/schema';
 import type { ActiveAuthContext } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
@@ -1056,4 +1059,230 @@ export async function verifyBankTransferPayment(input: {
   });
 
   return { orderId: ord.id, paymentStatus: 'paid' };
+}
+
+export async function deleteOrdersForOwner(input: {
+  orderIds: string[];
+  restoreStock?: boolean;
+  ownerUserId: string | null;
+  ipAddress: string;
+}): Promise<{
+  deletedCount: number;
+  deletedOrderNumbers: string[];
+  stockRestored: boolean;
+}> {
+  await ensureDatabaseBootstrapped();
+  const uniqueIds = Array.from(new Set(input.orderIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new ValidationError('Pilih minimal satu transaksi untuk dihapus.');
+  }
+
+  const db = getDb();
+  const shouldRestoreStock = input.restoreStock !== false;
+
+  const result = await db.transaction(async (tx) => {
+    const selectedRows = await tx
+      .select({
+        id: orders.id,
+        rootOrderId: orders.rootOrderId,
+      })
+      .from(orders)
+      .where(inArray(orders.id, uniqueIds));
+
+    if (selectedRows.length === 0) {
+      throw new NotFoundError('Transaksi yang dipilih tidak ditemukan.');
+    }
+
+    // Collect full revision groups so self-referencing FK constraints remain intact
+    const rootIdSet = new Set<string>();
+    for (const r of selectedRows) {
+      rootIdSet.add(r.rootOrderId ?? r.id);
+    }
+    const rootIds = Array.from(rootIdSet);
+
+    const groupOrders = await tx
+      .select({
+        id: orders.id,
+        branchId: orders.branchId,
+        orderNumber: orders.orderNumber,
+        orderStatus: orders.orderStatus,
+        isFinalActive: orders.isFinalActive,
+      })
+      .from(orders)
+      .where(
+        or(
+          inArray(orders.id, uniqueIds),
+          inArray(orders.id, rootIds),
+          inArray(orders.rootOrderId, rootIds)
+        )
+      );
+
+    const allOrderIds = groupOrders.map((o) => o.id);
+    const deletedOrderNumbers = groupOrders.map((o) => o.orderNumber);
+
+    // Optionally restore stock for final active completed orders
+    if (shouldRestoreStock) {
+      const activeCompleted = groupOrders.filter(
+        (o) => o.isFinalActive && o.orderStatus === 'completed'
+      );
+      if (activeCompleted.length > 0) {
+        const activeIds = activeCompleted.map((o) => o.id);
+        const orderBranchMap = new Map(
+          activeCompleted.map((o) => [o.id, { branchId: o.branchId, orderNumber: o.orderNumber }])
+        );
+        const itemsToRestore = await tx
+          .select({
+            orderId: orderItems.orderId,
+            productId: orderItems.productId,
+            qtyBase: orderItems.qtyBase,
+          })
+          .from(orderItems)
+          .where(inArray(orderItems.orderId, activeIds));
+
+        for (const item of itemsToRestore) {
+          const meta = orderBranchMap.get(item.orderId);
+          if (!meta) continue;
+          const locked = await tx.execute(
+            sql`SELECT id, qty_on_hand_base
+                FROM inventory
+                WHERE branch_id = ${meta.branchId} AND product_id = ${item.productId}
+                FOR UPDATE`
+          );
+          const invRow = locked.rows[0] as
+            | { id: string; qty_on_hand_base: string }
+            | undefined;
+          if (!invRow) continue;
+
+          const before = new Decimal(invRow.qty_on_hand_base);
+          const delta = new Decimal(item.qtyBase);
+          const after = before.plus(delta);
+
+          await tx
+            .update(inventory)
+            .set({
+              qtyOnHandBase: after.toFixed(4),
+              updatedAt: new Date(),
+            })
+            .where(eq(inventory.id, invRow.id));
+
+          await tx.insert(inventoryMovements).values({
+            branchId: meta.branchId,
+            productId: item.productId,
+            movementType: 'owner_adjustment',
+            qtyDeltaBase: delta.toFixed(4),
+            qtyBeforeBase: before.toFixed(4),
+            qtyAfterBase: after.toFixed(4),
+            referenceType: 'order_delete',
+            referenceId: item.orderId,
+            reason: `Pengembalian stok dari penghapusan transaksi #${meta.orderNumber}`,
+            actorUserId: input.ownerUserId,
+          });
+        }
+      }
+    }
+
+    // Reclaim discount usage counters before deleting discount_usages
+    const usages = await tx
+      .select({
+        id: discountUsages.id,
+        discountId: discountUsages.discountId,
+      })
+      .from(discountUsages)
+      .where(
+        or(
+          inArray(discountUsages.orderId, allOrderIds),
+          inArray(discountUsages.rootOrderId, allOrderIds)
+        )
+      );
+
+    if (usages.length > 0) {
+      const countByDiscount = new Map<string, number>();
+      for (const u of usages) {
+        countByDiscount.set(
+          u.discountId,
+          (countByDiscount.get(u.discountId) ?? 0) + 1
+        );
+      }
+      await tx
+        .delete(discountUsages)
+        .where(
+          inArray(
+            discountUsages.id,
+            usages.map((u) => u.id)
+          )
+        );
+      for (const [discountId, dec] of Array.from(countByDiscount.entries())) {
+        await tx.execute(
+          sql`UPDATE discounts
+              SET used_count = GREATEST(0, used_count - ${dec}), updated_at = NOW()
+              WHERE id = ${discountId}`
+        );
+      }
+    }
+
+    // Delete dependent records in FK-safe order
+    await tx
+      .delete(transactionRevisions)
+      .where(
+        or(
+          inArray(transactionRevisions.rootOrderId, allOrderIds),
+          inArray(transactionRevisions.previousOrderId, allOrderIds),
+          inArray(transactionRevisions.revisedOrderId, allOrderIds)
+        )
+      );
+
+    await tx
+      .delete(paymentAdjustments)
+      .where(
+        or(
+          inArray(paymentAdjustments.rootOrderId, allOrderIds),
+          inArray(paymentAdjustments.sourceOrderId, allOrderIds),
+          inArray(paymentAdjustments.revisedOrderId, allOrderIds)
+        )
+      );
+
+    await tx
+      .delete(transactionIssueReports)
+      .where(
+        or(
+          inArray(transactionIssueReports.orderId, allOrderIds),
+          inArray(transactionIssueReports.rootOrderId, allOrderIds)
+        )
+      );
+
+    await tx.delete(payments).where(inArray(payments.orderId, allOrderIds));
+    await tx.delete(orderItems).where(inArray(orderItems.orderId, allOrderIds));
+
+    // Break self-references on orders before deleting rows
+    await tx
+      .update(orders)
+      .set({ parentOrderId: null, rootOrderId: null })
+      .where(inArray(orders.id, allOrderIds));
+
+    await tx.delete(orders).where(inArray(orders.id, allOrderIds));
+
+    await logAudit(
+      {
+        branchId: groupOrders[0]?.branchId ?? null,
+        actorUserId: input.ownerUserId,
+        action: 'ORDERS_DELETED',
+        entityType: 'order',
+        afterJson: {
+          deletedCount: allOrderIds.length,
+          deletedOrderNumbers,
+          stockRestored: shouldRestoreStock,
+        },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+
+    return {
+      deletedCount: allOrderIds.length,
+      deletedOrderNumbers,
+      stockRestored: shouldRestoreStock,
+    };
+  });
+
+  return result;
 }

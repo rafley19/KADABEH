@@ -1,9 +1,14 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import {
   accessPins,
   auditLogs,
+  authSessions,
   branches,
+  cashClosings,
+  cashierSessionMembers,
+  cashierSessions,
   employeeProfiles,
+  orders,
   receiptSettings,
   userBranchAssignments,
   users,
@@ -43,6 +48,7 @@ export async function listEmployeesForOwner() {
       .from(employeeProfiles)
       .innerJoin(branches, eq(employeeProfiles.branchId, branches.id))
       .innerJoin(users, eq(employeeProfiles.userId, users.id))
+      .where(isNull(employeeProfiles.archivedAt))
       .orderBy(asc(branches.name), asc(employeeProfiles.displayName)),
     db
       .select({
@@ -136,39 +142,274 @@ export async function toggleEmployeePicStatus(input: {
   actorUserId: string | null;
   ipAddress: string;
 }) {
+  return updateEmployeePic({
+    employeeProfileId: input.employeeProfileId,
+    isActive: input.isActive,
+    actorUserId: input.actorUserId,
+    ipAddress: input.ipAddress,
+  });
+}
+
+export async function updateEmployeePic(input: {
+  employeeProfileId: string;
+  displayName?: string;
+  branchId?: string;
+  phone?: string;
+  notes?: string;
+  isActive?: boolean;
+  actorUserId: string | null;
+  ipAddress: string;
+}) {
   await ensureDatabaseBootstrapped();
   const db = getDb();
 
   const [emp] = await db
     .select()
     .from(employeeProfiles)
-    .where(eq(employeeProfiles.id, input.employeeProfileId))
+    .where(
+      and(
+        eq(employeeProfiles.id, input.employeeProfileId),
+        isNull(employeeProfiles.archivedAt)
+      )
+    )
     .limit(1);
   if (!emp) throw new NotFoundError('Data karyawan tidak ditemukan.');
 
+  const nextName =
+    input.displayName !== undefined ? input.displayName.trim() : emp.displayName;
+  if (nextName.length < 2) {
+    throw new ValidationError('Nama karyawan/PIC minimal 2 karakter.');
+  }
+
+  let nextBranchId = emp.branchId;
+  if (input.branchId && input.branchId !== emp.branchId) {
+    const [targetBranch] = await db
+      .select({ id: branches.id })
+      .from(branches)
+      .where(eq(branches.id, input.branchId))
+      .limit(1);
+    if (!targetBranch) {
+      throw new NotFoundError('Cabang tujuan tidak ditemukan.');
+    }
+    nextBranchId = targetBranch.id;
+  }
+
+  const nextPhone = input.phone !== undefined ? input.phone.trim() : emp.phone;
+  const nextNotes = input.notes !== undefined ? input.notes.trim() : emp.notes;
+  const nextActive =
+    input.isActive !== undefined ? input.isActive : emp.isActive;
   const now = new Date();
-  await db.transaction(async (tx) => {
-    await tx
+
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
       .update(employeeProfiles)
-      .set({ isActive: input.isActive, updatedAt: now })
-      .where(eq(employeeProfiles.id, emp.id));
+      .set({
+        displayName: nextName,
+        branchId: nextBranchId,
+        phone: nextPhone,
+        notes: nextNotes,
+        isActive: nextActive,
+        updatedAt: now,
+      })
+      .where(eq(employeeProfiles.id, emp.id))
+      .returning();
+
+    await tx
+      .update(users)
+      .set({ fullName: nextName, isActive: nextActive, updatedAt: now })
+      .where(eq(users.id, emp.userId));
+
+    if (nextBranchId !== emp.branchId) {
+      await tx
+        .update(userBranchAssignments)
+        .set({ isPrimary: false, isActive: false })
+        .where(eq(userBranchAssignments.userId, emp.userId));
+
+      await tx
+        .insert(userBranchAssignments)
+        .values({
+          userId: emp.userId,
+          branchId: nextBranchId,
+          isPrimary: true,
+          isActive: nextActive,
+        })
+        .onConflictDoUpdate({
+          target: [userBranchAssignments.userId, userBranchAssignments.branchId],
+          set: { isPrimary: true, isActive: nextActive },
+        });
+    } else if (input.isActive !== undefined) {
+      await tx
+        .update(userBranchAssignments)
+        .set({ isActive: nextActive })
+        .where(
+          and(
+            eq(userBranchAssignments.userId, emp.userId),
+            eq(userBranchAssignments.branchId, nextBranchId)
+          )
+        );
+    }
+
+    await logAudit(
+      {
+        branchId: nextBranchId,
+        actorUserId: input.actorUserId,
+        action: 'EMPLOYEE_PIC_UPDATED',
+        entityType: 'employee_profile',
+        entityId: emp.id,
+        beforeJson: {
+          displayName: emp.displayName,
+          branchId: emp.branchId,
+          isActive: emp.isActive,
+        },
+        afterJson: {
+          displayName: nextName,
+          branchId: nextBranchId,
+          isActive: nextActive,
+        },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+
+    return row;
+  });
+
+  return updated;
+}
+
+export async function deleteEmployeePic(input: {
+  employeeProfileId: string;
+  actorUserId: string | null;
+  ipAddress: string;
+}): Promise<{ id: string; displayName: string; mode: 'deleted' | 'archived' }> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const [emp] = await db
+    .select({
+      id: employeeProfiles.id,
+      userId: employeeProfiles.userId,
+      branchId: employeeProfiles.branchId,
+      displayName: employeeProfiles.displayName,
+      userRole: users.role,
+    })
+    .from(employeeProfiles)
+    .innerJoin(users, eq(employeeProfiles.userId, users.id))
+    .where(
+      and(
+        eq(employeeProfiles.id, input.employeeProfileId),
+        isNull(employeeProfiles.archivedAt)
+      )
+    )
+    .limit(1);
+
+  if (!emp) throw new NotFoundError('Data karyawan tidak ditemukan.');
+  if (emp.userRole === 'owner') {
+    throw new ValidationError('Akun Owner utama tidak dapat dihapus.');
+  }
+
+  const [ordRef, csRef, csmRef, ccRef] = await Promise.all([
+    db
+      .select({ id: orders.id })
+      .from(orders)
+      .where(eq(orders.picEmployeeId, emp.id))
+      .limit(1),
+    db
+      .select({ id: cashierSessions.id })
+      .from(cashierSessions)
+      .where(eq(cashierSessions.currentPicEmployeeId, emp.id))
+      .limit(1),
+    db
+      .select({ id: cashierSessionMembers.id })
+      .from(cashierSessionMembers)
+      .where(eq(cashierSessionMembers.employeeId, emp.id))
+      .limit(1),
+    db
+      .select({ id: cashClosings.id })
+      .from(cashClosings)
+      .where(eq(cashClosings.picEmployeeId, emp.id))
+      .limit(1),
+  ]);
+
+  const hasHistory =
+    ordRef.length > 0 ||
+    csRef.length > 0 ||
+    csmRef.length > 0 ||
+    ccRef.length > 0;
+  const now = new Date();
+
+  await db.transaction(async (tx) => {
+    // Revoke any active cashier sessions currently held by this employee
+    const openSessions = await tx
+      .select({ id: cashierSessions.id })
+      .from(cashierSessions)
+      .where(
+        and(
+          eq(cashierSessions.currentPicEmployeeId, emp.id),
+          eq(cashierSessions.status, 'open')
+        )
+      );
+    if (openSessions.length > 0) {
+      await tx
+        .update(authSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            inArray(
+              authSessions.cashierSessionId,
+              openSessions.map((s) => s.id)
+            ),
+            isNull(authSessions.revokedAt)
+          )
+        );
+    }
+
+    if (hasHistory) {
+      // Soft-delete / archive so all historical orders, receipts & reports keep displaying the employee's name
+      await tx
+        .update(employeeProfiles)
+        .set({ isActive: false, archivedAt: now, updatedAt: now })
+        .where(eq(employeeProfiles.id, emp.id));
+
+      await tx
+        .update(users)
+        .set({ isActive: false, updatedAt: now })
+        .where(eq(users.id, emp.userId));
+
+      await tx
+        .update(userBranchAssignments)
+        .set({ isActive: false, isPrimary: false })
+        .where(eq(userBranchAssignments.userId, emp.userId));
+    } else {
+      await tx
+        .delete(employeeProfiles)
+        .where(eq(employeeProfiles.id, emp.id));
+      await tx
+        .delete(userBranchAssignments)
+        .where(eq(userBranchAssignments.userId, emp.userId));
+      await tx.delete(users).where(eq(users.id, emp.userId));
+    }
 
     await logAudit(
       {
         branchId: emp.branchId,
         actorUserId: input.actorUserId,
-        action: 'EMPLOYEE_PIC_STATUS_CHANGED',
+        action: hasHistory ? 'EMPLOYEE_PIC_ARCHIVED' : 'EMPLOYEE_PIC_DELETED',
         entityType: 'employee_profile',
         entityId: emp.id,
-        beforeJson: { isActive: emp.isActive },
-        afterJson: { isActive: input.isActive },
+        beforeJson: { displayName: emp.displayName },
+        afterJson: { mode: hasHistory ? 'archived' : 'deleted' },
         ipAddress: input.ipAddress,
       },
       tx
     );
   });
 
-  return { id: emp.id, isActive: input.isActive };
+  return {
+    id: emp.id,
+    displayName: emp.displayName,
+    mode: hasHistory ? 'archived' : 'deleted',
+  };
 }
 
 // ============================================================================
@@ -179,7 +420,7 @@ export async function listBranchesForOwner() {
   await ensureDatabaseBootstrapped();
   const db = getDb();
 
-  const [branchRows, pinRows] = await Promise.all([
+  const [branchRows, pinRows, empRows] = await Promise.all([
     db.select().from(branches).orderBy(asc(branches.createdAt)),
     db
       .select({
@@ -195,9 +436,35 @@ export async function listBranchesForOwner() {
           eq(accessPins.isActive, true)
         )
       ),
+    db
+      .select({
+        id: employeeProfiles.id,
+        branchId: employeeProfiles.branchId,
+        displayName: employeeProfiles.displayName,
+        isActive: employeeProfiles.isActive,
+        userRole: users.role,
+      })
+      .from(employeeProfiles)
+      .innerJoin(users, eq(employeeProfiles.userId, users.id))
+      .where(isNull(employeeProfiles.archivedAt))
+      .orderBy(asc(employeeProfiles.displayName)),
   ]);
 
   const pinByBranch = new Map(pinRows.map((p) => [p.branchId, p]));
+  const empsByBranch = new Map<
+    string,
+    Array<{ id: string; displayName: string; isActive: boolean; userRole: string }>
+  >();
+  for (const e of empRows) {
+    const arr = empsByBranch.get(e.branchId) ?? [];
+    arr.push({
+      id: e.id,
+      displayName: e.displayName,
+      isActive: e.isActive,
+      userRole: e.userRole,
+    });
+    empsByBranch.set(e.branchId, arr);
+  }
 
   return branchRows.map((b) => {
     const activePin = pinByBranch.get(b.id);
@@ -215,6 +482,7 @@ export async function listBranchesForOwner() {
       isActive: b.isActive,
       hasActiveEmployeePin: Boolean(activePin),
       pinUpdatedAt: activePin ? activePin.updatedAt.toISOString() : null,
+      employees: empsByBranch.get(b.id) ?? [],
     };
   });
 }
@@ -313,6 +581,7 @@ export async function updateBranchConfig(input: {
   maxGpsAccuracyMeters?: number;
   allowNegativeStock?: boolean;
   isActive?: boolean;
+  assignedEmployeeIds?: string[];
   actorUserId: string | null;
   ipAddress: string;
 }) {
@@ -326,52 +595,112 @@ export async function updateBranchConfig(input: {
     .limit(1);
   if (!b) throw new NotFoundError('Cabang tidak ditemukan.');
 
-  const [updated] = await db
-    .update(branches)
-    .set({
-      name: input.name !== undefined ? input.name.trim() : b.name,
-      address: input.address !== undefined ? input.address.trim() : b.address,
-      phone: input.phone !== undefined ? input.phone.trim() : b.phone,
-      latitude:
-        input.latitude !== undefined
-          ? Number(input.latitude).toFixed(7)
-          : b.latitude,
-      longitude:
-        input.longitude !== undefined
-          ? Number(input.longitude).toFixed(7)
-          : b.longitude,
-      radiusMeters:
-        input.radiusMeters !== undefined
-          ? Math.max(1, input.radiusMeters)
-          : b.radiusMeters,
-      maxGpsAccuracyMeters:
-        input.maxGpsAccuracyMeters !== undefined
-          ? Math.max(5, input.maxGpsAccuracyMeters)
-          : b.maxGpsAccuracyMeters,
-      allowNegativeStock:
-        input.allowNegativeStock !== undefined
-          ? input.allowNegativeStock
-          : b.allowNegativeStock,
-      isActive: input.isActive !== undefined ? input.isActive : b.isActive,
-      updatedAt: new Date(),
-    })
-    .where(eq(branches.id, b.id))
-    .returning();
+  const now = new Date();
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(branches)
+      .set({
+        name: input.name !== undefined ? input.name.trim() : b.name,
+        address: input.address !== undefined ? input.address.trim() : b.address,
+        phone: input.phone !== undefined ? input.phone.trim() : b.phone,
+        latitude:
+          input.latitude !== undefined
+            ? Number(input.latitude).toFixed(7)
+            : b.latitude,
+        longitude:
+          input.longitude !== undefined
+            ? Number(input.longitude).toFixed(7)
+            : b.longitude,
+        radiusMeters:
+          input.radiusMeters !== undefined
+            ? Math.max(1, input.radiusMeters)
+            : b.radiusMeters,
+        maxGpsAccuracyMeters:
+          input.maxGpsAccuracyMeters !== undefined
+            ? Math.max(5, input.maxGpsAccuracyMeters)
+            : b.maxGpsAccuracyMeters,
+        allowNegativeStock:
+          input.allowNegativeStock !== undefined
+            ? input.allowNegativeStock
+            : b.allowNegativeStock,
+        isActive: input.isActive !== undefined ? input.isActive : b.isActive,
+        updatedAt: now,
+      })
+      .where(eq(branches.id, b.id))
+      .returning();
 
-  await logAudit({
-    branchId: b.id,
-    actorUserId: input.actorUserId,
-    action: 'BRANCH_CONFIG_UPDATED',
-    entityType: 'branch',
-    entityId: b.id,
-    afterJson: {
-      latitude: updated.latitude,
-      longitude: updated.longitude,
-      radiusMeters: updated.radiusMeters,
-      maxGpsAccuracyMeters: updated.maxGpsAccuracyMeters,
-      allowNegativeStock: updated.allowNegativeStock,
-    },
-    ipAddress: input.ipAddress,
+    // Sync assigned employees selected from Branch Management modal
+    if (
+      Array.isArray(input.assignedEmployeeIds) &&
+      input.assignedEmployeeIds.length > 0
+    ) {
+      const selectedEmps = await tx
+        .select({
+          id: employeeProfiles.id,
+          userId: employeeProfiles.userId,
+          branchId: employeeProfiles.branchId,
+          isActive: employeeProfiles.isActive,
+        })
+        .from(employeeProfiles)
+        .where(
+          and(
+            inArray(employeeProfiles.id, input.assignedEmployeeIds),
+            isNull(employeeProfiles.archivedAt)
+          )
+        );
+
+      for (const emp of selectedEmps) {
+        if (emp.branchId === b.id) continue;
+        await tx
+          .update(employeeProfiles)
+          .set({ branchId: b.id, updatedAt: now })
+          .where(eq(employeeProfiles.id, emp.id));
+
+        await tx
+          .update(userBranchAssignments)
+          .set({ isPrimary: false, isActive: false })
+          .where(eq(userBranchAssignments.userId, emp.userId));
+
+        await tx
+          .insert(userBranchAssignments)
+          .values({
+            userId: emp.userId,
+            branchId: b.id,
+            isPrimary: true,
+            isActive: emp.isActive,
+          })
+          .onConflictDoUpdate({
+            target: [
+              userBranchAssignments.userId,
+              userBranchAssignments.branchId,
+            ],
+            set: { isPrimary: true, isActive: emp.isActive },
+          });
+      }
+    }
+
+    await logAudit(
+      {
+        branchId: b.id,
+        actorUserId: input.actorUserId,
+        action: 'BRANCH_CONFIG_UPDATED',
+        entityType: 'branch',
+        entityId: b.id,
+        afterJson: {
+          name: row.name,
+          latitude: row.latitude,
+          longitude: row.longitude,
+          radiusMeters: row.radiusMeters,
+          maxGpsAccuracyMeters: row.maxGpsAccuracyMeters,
+          allowNegativeStock: row.allowNegativeStock,
+          assignedEmployeeCount: input.assignedEmployeeIds?.length,
+        },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+
+    return row;
   });
 
   return updated;

@@ -336,7 +336,7 @@ export function PosTerminal({
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111]">
             KATALOG{' '}
-            <span className="font-serif italic font-normal">Kasir</span>
+            <span className="font-bold">Kasir</span>
           </h1>
           <p className="text-xs sm:text-sm text-[#6B6B68] mt-0.5">
             Halo, <strong className="text-[#111111]">{picName}</strong> •{' '}
@@ -429,41 +429,45 @@ export function PosTerminal({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4">
               {filteredProducts.map((prod) => {
                 const activeOpt = getSelectedOption(prod);
                 const outOfStock = prod.stockStatus === 'habis';
                 const inCartItem = activeOpt
                   ? cart.find((c) => c.key === `${prod.id}:${activeOpt.unitId}`)
                   : undefined;
+                const isConvertedUnit =
+                  activeOpt &&
+                  activeOpt.unitId !== prod.baseUnitId &&
+                  Number(activeOpt.toBaseMultiplier) > 0;
 
                 return (
                   <div
                     key={prod.id}
-                    className={`group rounded-2xl border p-3 flex flex-col justify-between gap-3 transition-all ${
+                    className={`group rounded-3xl border p-4 flex flex-col justify-between gap-3 transition-all ${
                       inCartItem
-                        ? 'border-[#111111] bg-[#FAFAF9]'
-                        : 'border-[#EAEAE8] bg-white hover:border-[#D4D4D0]'
+                        ? 'border-[#111111] bg-[#FAFAF9] shadow-[0_6px_20px_rgba(17,17,17,0.08)]'
+                        : 'border-[#EAEAE8] bg-white shadow-[0_2px_12px_rgba(17,17,17,0.03)] hover:border-[#D4D4D0] hover:shadow-[0_6px_20px_rgba(17,17,17,0.06)]'
                     } ${outOfStock ? 'opacity-60' : ''}`}
                   >
-                    <div className="space-y-2.5">
-                      {/* Image / Monochrome Editorial Tile */}
-                      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#F5F5F4] border border-[#EAEAE8] flex items-center justify-center">
+                    <div className="space-y-3">
+                      {/* Full uncropped product image showcase */}
+                      <div className="relative h-36 w-full rounded-2xl bg-[#FAFAF9] border border-[#F0F0ED] p-3 flex items-center justify-center">
                         {prod.photoUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={prod.photoUrl}
                             alt={prod.name}
-                            className="h-full w-full object-cover"
+                            className="max-h-full max-w-full object-contain transition-transform duration-200 group-hover:scale-[1.03]"
                           />
                         ) : (
-                          <span className="font-serif italic text-2xl text-[#9A9A95] select-none">
+                          <span className="font-semibold text-2xl text-[#9A9A95] select-none">
                             {prod.name.slice(0, 2).toUpperCase()}
                           </span>
                         )}
 
                         <span
-                          className={`absolute top-2 right-2 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums ${
+                          className={`absolute top-2 right-2 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums whitespace-nowrap ${
                             outOfStock
                               ? 'bg-[#FEF2F2] text-[#991B1B]'
                               : prod.stockStatus === 'menipis'
@@ -475,18 +479,20 @@ export function PosTerminal({
                         </span>
 
                         {inCartItem && (
-                          <span className="absolute top-2 left-2 rounded-full bg-[#111111] text-white px-2 py-0.5 text-[10px] font-bold tabular-nums">
+                          <span className="absolute top-2 left-2 rounded-full bg-[#111111] text-white px-2 py-0.5 text-[10px] font-bold tabular-nums whitespace-nowrap">
                             {formatQty(inCartItem.qtyInput)} {inCartItem.unitCode}
                           </span>
                         )}
                       </div>
 
-                      <div className="text-center space-y-0.5">
-                        <p className="text-xs font-semibold text-[#111111] leading-snug line-clamp-2">
+                      <div className="text-center space-y-1 px-1">
+                        <p className="text-sm font-bold text-[#111111] leading-snug line-clamp-2">
                           {prod.name}
                         </p>
-                        <p className="text-[10px] text-[#9A9A95] line-clamp-1">
-                          {prod.description || prod.categoryName}
+                        <p className="text-[11px] text-[#8A8A85] line-clamp-1 tabular-nums">
+                          {isConvertedUnit
+                            ? `1 ${activeOpt.unitCode} = ${formatQty(activeOpt.toBaseMultiplier)} ${prod.baseUnitCode}`
+                            : prod.description || prod.categoryName}
                         </p>
                       </div>
 
@@ -503,10 +509,10 @@ export function PosTerminal({
                                   [prod.id]: opt.unitId,
                                 }))
                               }
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition-colors ${
                                 activeOpt?.unitId === opt.unitId
                                   ? 'bg-[#111111] text-white'
-                                  : 'bg-[#F5F5F4] text-[#6B6B68]'
+                                  : 'bg-[#F5F5F4] text-[#6B6B68] hover:bg-[#EAEAE8]'
                               }`}
                             >
                               {opt.unitCode}
@@ -521,11 +527,11 @@ export function PosTerminal({
                       type="button"
                       disabled={outOfStock || !activeOpt}
                       onClick={() => addToCart(prod)}
-                      className="w-full flex items-center justify-between rounded-full border border-[#EAEAE8] bg-[#F5F5F4] pl-3 pr-1 py-1 text-xs font-semibold text-[#111111] transition-colors hover:bg-[#111111] hover:text-white hover:border-[#111111] disabled:cursor-not-allowed disabled:opacity-45"
+                      className="w-full flex items-center justify-between rounded-full border border-[#EAEAE8] bg-[#FAFAF9] pl-3.5 pr-1.5 py-1.5 text-xs font-bold text-[#111111] transition-colors hover:bg-[#111111] hover:text-white hover:border-[#111111] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <span className="tabular-nums truncate">
                         {activeOpt ? formatRupiah(activeOpt.salePriceIdr) : '-'}
-                        <span className="text-[10px] font-normal opacity-75">
+                        <span className="text-[10px] font-medium opacity-75">
                           /{activeOpt?.unitCode}
                         </span>
                       </span>
@@ -548,7 +554,7 @@ export function PosTerminal({
               <p className="text-sm font-bold tracking-wide text-[#111111] uppercase">
                 KANDANG AYAM BABEH
               </p>
-              <p className="font-serif italic text-xs text-[#6B6B68]">
+              <p className="font-semibold text-xs text-[#6B6B68]">
                 {branchName}
               </p>
               <p className="text-[10px] text-[#9A9A95] tabular-nums mt-1">

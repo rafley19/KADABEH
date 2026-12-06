@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import {
   accessPins,
   authSessions,
@@ -503,6 +503,7 @@ export async function listActivePicsForBranch(branchId: string) {
       and(
         eq(employeeProfiles.branchId, branchId),
         eq(employeeProfiles.isActive, true),
+        isNull(employeeProfiles.archivedAt),
         eq(users.isActive, true)
       )
     )
@@ -574,6 +575,7 @@ export async function startCashierSession(input: {
         eq(employeeProfiles.id, input.picEmployeeId),
         eq(employeeProfiles.branchId, branch.id),
         eq(employeeProfiles.isActive, true),
+        isNull(employeeProfiles.archivedAt),
         eq(users.isActive, true)
       )
     )
@@ -604,8 +606,58 @@ export async function startCashierSession(input: {
   const created = await db.transaction(async (tx) => {
     await tx
       .update(authSessions)
-      .set({ revokedAt: new Date() })
+      .set({ revokedAt: now })
       .where(eq(authSessions.id, input.challengeSessionId));
+
+    // Enforce single-device session: revoke previous active cashier sessions for the same PIN / account
+    if (isEmployeeMode) {
+      await tx
+        .update(authSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(authSessions.sessionKind, 'employee_cashier'),
+            eq(authSessions.branchId, branch.id),
+            isNull(authSessions.revokedAt)
+          )
+        );
+    } else if (isOwnerMode && input.authenticatorUserId) {
+      await tx
+        .update(authSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(authSessions.sessionKind, 'owner_cashier'),
+            eq(authSessions.authenticatorUserId, input.authenticatorUserId),
+            isNull(authSessions.revokedAt)
+          )
+        );
+    }
+
+    // Also revoke any active cashier auth session where the exact same PIC is currently logged in
+    const samePicOpenSessions = await tx
+      .select({ id: cashierSessions.id })
+      .from(cashierSessions)
+      .where(
+        and(
+          eq(cashierSessions.currentPicEmployeeId, pic.id),
+          eq(cashierSessions.status, 'open')
+        )
+      );
+    if (samePicOpenSessions.length > 0) {
+      await tx
+        .update(authSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            inArray(
+              authSessions.cashierSessionId,
+              samePicOpenSessions.map((s) => s.id)
+            ),
+            isNull(authSessions.revokedAt)
+          )
+        );
+    }
 
     const [cs] = await tx
       .insert(cashierSessions)
@@ -696,6 +748,7 @@ export async function switchCashierPic(
         eq(employeeProfiles.id, newPicEmployeeId),
         eq(employeeProfiles.branchId, session.branchId),
         eq(employeeProfiles.isActive, true),
+        isNull(employeeProfiles.archivedAt),
         eq(users.isActive, true)
       )
     )

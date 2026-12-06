@@ -70,6 +70,52 @@ export function CashierShell({
   const [closingSession, setClosingSession] = React.useState(false);
   const [closeError, setCloseError] = React.useState<string | null>(null);
 
+  // Single-device guard: auto-logout if another device logs in with the same cashier PIN/account
+  React.useEffect(() => {
+    let cancelled = false;
+    let checking = false;
+
+    const verifyActiveSession = async () => {
+      if (cancelled || checking) return;
+      checking = true;
+      try {
+        await apiFetch('/api/internal/auth/me', { method: 'GET' });
+      } catch (err) {
+        if (
+          !cancelled &&
+          err instanceof ApiClientError &&
+          err.status === 401
+        ) {
+          window.location.href = '/?kicked=1';
+        }
+      } finally {
+        checking = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void verifyActiveSession();
+      }
+    }, 15000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void verifyActiveSession();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, []);
+
   const openSwitchPicModal = async () => {
     setPicModalOpen(true);
     setSwitchError(null);
@@ -152,7 +198,7 @@ export function CashierShell({
             <div>
               <p className="text-base font-bold tracking-tight text-[#111111] leading-none">
                 KANDANG AYAM{' '}
-                <span className="font-serif italic font-normal">BABEH</span>
+                <span className="font-bold">BABEH</span>
               </p>
               <p className="text-xs text-[#6B6B68] mt-1 tabular-nums">
                 {session.branchName || 'Cabang Utama'} •{' '}

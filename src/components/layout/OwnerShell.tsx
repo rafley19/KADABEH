@@ -122,7 +122,7 @@ export function OwnerShell({
         </p>
         <p className="text-lg font-bold tracking-tight text-[#111111] mt-1 leading-tight">
           KANDANG AYAM{' '}
-          <span className="font-serif italic font-normal">BABEH</span>
+          <span className="font-bold">BABEH</span>
         </p>
       </div>
 
@@ -244,7 +244,7 @@ export function OwnerShell({
           </button>
           <span className="text-sm font-bold text-[#111111]">
             KANDANG AYAM{' '}
-            <span className="font-serif italic font-normal">BABEH</span>
+            <span className="font-bold">BABEH</span>
           </span>
           <Badge variant="default">Owner</Badge>
         </header>

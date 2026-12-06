@@ -73,6 +73,17 @@ export function PinAccessFlow() {
   >('visible');
 
   React.useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('kicked') === '1') {
+        setSplashPhase('done');
+        setErrorMsg(
+          'Sesi kasir di perangkat ini keluar otomatis karena akun atau PIN yang sama digunakan login di perangkat lain.'
+        );
+        window.history.replaceState({}, '', '/');
+        return;
+      }
+    }
     const fadeTimer = setTimeout(() => {
       setSplashPhase('fading');
     }, 2200);
@@ -138,8 +149,7 @@ export function PinAccessFlow() {
     setPin((prev) => prev.slice(0, -1));
   };
 
-  const handleVerifyPin = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const submitPin = React.useCallback(async () => {
     if (loading) return;
     const trimmed = pin.trim();
     if (!/^\d{4,12}$/.test(trimmed)) {
@@ -177,7 +187,60 @@ export function PinAccessFlow() {
     } finally {
       setLoading(false);
     }
+  }, [loading, pin]);
+
+  const handleVerifyPin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    await submitPin();
   };
+
+  // Allow typing PIN directly from physical keyboard (0-9, Numpad, Backspace, Escape/Delete, Enter)
+  React.useEffect(() => {
+    if (step !== 'pin' || splashPhase !== 'done') return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (loading || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (isEditable) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setPin('');
+          setErrorMsg(null);
+        }
+        return;
+      }
+
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        setErrorMsg(null);
+        setPin((prev) => (prev.length < 12 ? prev + e.key : prev));
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setErrorMsg(null);
+        setPin((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Escape' || e.key === 'Delete') {
+        e.preventDefault();
+        setErrorMsg(null);
+        setPin('');
+      } else if (e.key === 'Enter') {
+        if (pin.trim().length >= 4) {
+          e.preventDefault();
+          void submitPin();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [step, splashPhase, loading, pin, submitPin]);
 
   const loadPicsAndProceed = React.useCallback(async (branchId: string) => {
     setLoading(true);
@@ -385,7 +448,7 @@ export function PinAccessFlow() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111]">
             KANDANG AYAM{' '}
-            <span className="font-serif italic font-normal text-[#111111]">
+            <span className="font-bold text-[#111111]">
               BABEH
             </span>
           </h1>
