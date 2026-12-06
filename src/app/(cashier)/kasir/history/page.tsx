@@ -106,7 +106,7 @@ export default function CashierTodayHistoryPage() {
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-[#111111] mt-1">
             History{' '}
-            <span className="font-serif italic font-normal">Hari Ini</span>
+            <span className="font-bold">Hari Ini</span>
           </h1>
         </div>
         <div className="rounded-2xl border border-[#EAEAE8] bg-white px-4 py-2.5 text-right tabular-nums">
@@ -145,67 +145,95 @@ export default function CashierTodayHistoryPage() {
             </p>
           ) : (
             <div className="divide-y divide-[#EAEAE8]">
-              {orders.map((ord) => (
-                <div
-                  key={ord.id}
-                  className="py-3.5 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-[#111111] tabular-nums">
-                        #{ord.orderNumber}
-                      </span>
-                      <Badge variant="secondary">
-                        {methodText(ord.paymentMethod)}
-                      </Badge>
-                      <Badge
-                        variant={
-                          ord.paymentStatus === 'paid' ? 'success' : 'warning'
-                        }
-                      >
-                        {ord.paymentStatus === 'paid'
-                          ? 'Lunas'
-                          : 'Menunggu Verifikasi'}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-[#6B6B68] tabular-nums">
-                      {formatWibTime(ord.createdAt)} • PIC: {ord.picName}
-                    </p>
-                  </div>
+              {orders.map((ord) => {
+                const isSuperseded =
+                  !ord.isFinalActive || ord.orderStatus === 'superseded';
 
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-[#111111] tabular-nums mr-1">
-                      {formatRupiah(ord.totalIdr)}
-                    </span>
-                    {ord.isFinalActive && ord.orderStatus === 'completed' && (
+                return (
+                  <div
+                    key={ord.id}
+                    className={`py-3.5 px-2 -mx-2 rounded-xl flex flex-wrap items-center justify-between gap-3 ${
+                      isSuperseded ? 'bg-[#FEF2F2]/60' : ''
+                    }`}
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-sm font-bold tabular-nums ${
+                            isSuperseded ? 'text-[#991B1B]' : 'text-[#111111]'
+                          }`}
+                        >
+                          #{ord.orderNumber}
+                        </span>
+                        <Badge variant="secondary">
+                          {methodText(ord.paymentMethod)}
+                        </Badge>
+                        {isSuperseded ? (
+                          <Badge variant="danger">Direvisi</Badge>
+                        ) : (
+                          <Badge
+                            variant={
+                              ord.paymentStatus === 'paid'
+                                ? 'success'
+                                : 'warning'
+                            }
+                          >
+                            {ord.paymentStatus === 'paid'
+                              ? 'Lunas'
+                              : 'Menunggu Verifikasi'}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#6B6B68] tabular-nums">
+                        {formatWibTime(ord.createdAt)} • PIC: {ord.picName}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {isSuperseded ? (
+                        <div className="text-right mr-1 tabular-nums">
+                          <span className="block text-sm font-bold text-[#991B1B]">
+                            Rp 0
+                          </span>
+                          <span className="block text-[10px] text-[#991B1B]/75 line-through">
+                            {formatRupiah(ord.totalIdr)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-sm font-bold text-[#111111] tabular-nums mr-1">
+                          {formatRupiah(ord.totalIdr)}
+                        </span>
+                      )}
+                      {ord.isFinalActive && ord.orderStatus === 'completed' && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setReviseTarget({
+                              id: ord.id,
+                              orderNumber: ord.orderNumber,
+                            })
+                          }
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Revisi
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          setReviseTarget({
-                            id: ord.id,
-                            orderNumber: ord.orderNumber,
-                          })
-                        }
+                        variant="outline"
+                        onClick={() => void handleReprint(ord.id)}
+                        disabled={loadingReceiptId === ord.id}
                       >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        Revisi
+                        <Printer className="h-3.5 w-3.5" />
+                        {loadingReceiptId === ord.id ? '...' : 'Cetak Ulang'}
                       </Button>
-                    )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void handleReprint(ord.id)}
-                      disabled={loadingReceiptId === ord.id}
-                    >
-                      <Printer className="h-3.5 w-3.5" />
-                      {loadingReceiptId === ord.id ? '...' : 'Cetak Ulang'}
-                    </Button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>

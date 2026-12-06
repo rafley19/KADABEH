@@ -187,7 +187,7 @@ export default function OwnerStockPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Stok{' '}
-            <span className="font-serif italic font-normal">Produk</span>
+            <span className="font-bold">Produk</span>
           </h1>
         </div>
         <div className="rounded-2xl border border-[#EAEAE8] bg-white px-4 py-2.5 text-right">

@@ -1,7 +1,16 @@
 'use client';
 
 import * as React from 'react';
-import { AlertCircle, Check, Loader2, Plus, Users, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,12 +41,21 @@ export default function OwnerEmployeesPage() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = React.useState(false);
+  const [editingEmployee, setEditingEmployee] =
+    React.useState<EmployeeRow | null>(null);
   const [displayName, setDisplayName] = React.useState('');
   const [branchId, setBranchId] = React.useState('');
   const [phone, setPhone] = React.useState('');
   const [notes, setNotes] = React.useState('');
+  const [isActive, setIsActive] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = React.useState<EmployeeRow | null>(
+    null
+  );
+  const [deleting, setDeleting] = React.useState(false);
+  const [actionNotice, setActionNotice] = React.useState<string | null>(null);
 
   const loadData = React.useCallback(async () => {
     setLoading(true);
@@ -64,22 +82,65 @@ export default function OwnerEmployeesPage() {
     void loadData();
   }, [loadData]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingEmployee(null);
+    setDisplayName('');
+    setBranchId(branches[0]?.id ?? '');
+    setPhone('');
+    setNotes('');
+    setIsActive(true);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (emp: EmployeeRow) => {
+    setEditingEmployee(emp);
+    setDisplayName(emp.displayName);
+    setBranchId(emp.branchId);
+    setPhone(emp.phone || '');
+    setNotes(emp.notes || '');
+    setIsActive(emp.isActive);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
     setSaving(true);
     setFormError(null);
+    setActionNotice(null);
     try {
-      await apiFetch('/api/internal/owner/employees', {
-        method: 'POST',
-        body: JSON.stringify({
-          displayName: displayName.trim(),
-          branchId,
-          phone: phone.trim(),
-          notes: notes.trim(),
-        }),
-      });
+      if (editingEmployee) {
+        await apiFetch(`/api/internal/owner/employees/${editingEmployee.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            displayName: displayName.trim(),
+            branchId,
+            phone: phone.trim(),
+            notes: notes.trim(),
+            isActive,
+          }),
+        });
+        setActionNotice(
+          `Data karyawan "${displayName.trim()}" berhasil diperbarui dan disinkronkan ke Manajemen Cabang.`
+        );
+      } else {
+        await apiFetch('/api/internal/owner/employees', {
+          method: 'POST',
+          body: JSON.stringify({
+            displayName: displayName.trim(),
+            branchId,
+            phone: phone.trim(),
+            notes: notes.trim(),
+          }),
+        });
+        setActionNotice(
+          `Karyawan "${displayName.trim()}" berhasil ditambahkan.`
+        );
+      }
       setModalOpen(false);
+      setEditingEmployee(null);
       setDisplayName('');
       setPhone('');
       setNotes('');
@@ -88,10 +149,42 @@ export default function OwnerEmployeesPage() {
       setFormError(
         err instanceof ApiClientError
           ? err.message
-          : 'Gagal menambah karyawan.'
+          : 'Gagal menyimpan data karyawan.'
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setErrorMsg(null);
+    setActionNotice(null);
+    try {
+      const res = await apiFetch<{
+        id: string;
+        displayName: string;
+        mode: 'deleted' | 'archived';
+      }>(`/api/internal/owner/employees/${deleteTarget.id}`, {
+        method: 'DELETE',
+      });
+      setActionNotice(
+        res.mode === 'archived'
+          ? `Karyawan "${res.displayName}" dihapus dari daftar aktif (diarsipkan). Seluruh catatan transaksi lama atas namanya tetap utuh.`
+          : `Karyawan "${res.displayName}" berhasil dihapus permanen.`
+      );
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus karyawan.'
+      );
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -120,21 +213,14 @@ export default function OwnerEmployeesPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Manajemen{' '}
-            <span className="font-serif italic font-normal">Karyawan</span>
+            <span className="font-bold">Karyawan</span>
           </h1>
           <p className="text-sm text-[#6B6B68] mt-1">
             Karyawan aktif tampil sebagai pilihan PIC saat sesi kasir dibuka.
             Untuk mengganti PIN bersama cabang, buka menu Manajemen Cabang.
           </p>
         </div>
-        <Button
-          type="button"
-          onClick={() => {
-            setBranchId(branches[0]?.id ?? '');
-            setFormError(null);
-            setModalOpen(true);
-          }}
-        >
+        <Button type="button" onClick={openCreateModal}>
           <Plus className="h-4 w-4" />
           Tambah Karyawan / PIC
         </Button>
@@ -144,6 +230,19 @@ export default function OwnerEmployeesPage() {
         <div className="flex items-start gap-2 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-4 py-3 text-sm text-[#991B1B]">
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {actionNotice && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#D1FAE5] bg-[#ECFDF5] px-4 py-3 text-sm text-[#065F46]">
+          <span>{actionNotice}</span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-xs font-medium underline underline-offset-2 shrink-0"
+          >
+            Tutup
+          </button>
         </div>
       )}
 
@@ -183,14 +282,38 @@ export default function OwnerEmployeesPage() {
                     </p>
                   </div>
 
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handleToggle(emp)}
-                  >
-                    {emp.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openEditModal(emp)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Ubah
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleToggle(emp)}
+                    >
+                      {emp.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                    </Button>
+                    {emp.userRole !== 'owner' && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDeleteTarget(emp)}
+                        className="px-2.5 border-[#FEE2E2] text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                        title="Hapus karyawan"
+                        aria-label={`Hapus ${emp.displayName}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -207,7 +330,9 @@ export default function OwnerEmployeesPage() {
           <div className="relative z-10 w-full max-w-md rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-[#111111]">
-                Tambah Karyawan / PIC Kasir
+                {editingEmployee
+                  ? 'Ubah Data & Lokasi Kerja Karyawan'
+                  : 'Tambah Karyawan / PIC Kasir'}
               </h2>
               <button
                 type="button"
@@ -218,7 +343,7 @@ export default function OwnerEmployeesPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreate} className="space-y-3.5">
+            <form onSubmit={handleSubmit} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-medium text-[#6B6B68] mb-1">
                   Nama Lengkap / Panggilan PIC *
@@ -270,6 +395,26 @@ export default function OwnerEmployeesPage() {
                 />
               </div>
 
+              {editingEmployee && (
+                <label className="flex items-center justify-between rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3.5 py-2.5 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-semibold text-[#111111]">
+                      Status Karyawan Aktif
+                    </p>
+                    <p className="text-[11px] text-[#6B6B68]">
+                      Jika nonaktif, nama tidak tampil di pilihan PIC kasir.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={isActive}
+                    onChange={(e) => setIsActive(e.target.checked)}
+                    disabled={saving}
+                    className="h-4 w-4 accent-[#111111]"
+                  />
+                </label>
+              )}
+
               {formError && (
                 <p className="text-xs text-[#991B1B]">{formError}</p>
               )}
@@ -285,10 +430,74 @@ export default function OwnerEmployeesPage() {
                 </Button>
                 <Button type="submit" disabled={saving}>
                   <Check className="h-4 w-4" />
-                  {saving ? 'Menyimpan...' : 'Simpan Karyawan'}
+                  {saving
+                    ? 'Menyimpan...'
+                    : editingEmployee
+                      ? 'Simpan Perubahan'
+                      : 'Simpan Karyawan'}
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Karyawan */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#111111]/45 backdrop-blur-[1px]"
+            onClick={() => !deleting && setDeleteTarget(null)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FEF2F2] text-[#991B1B]">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-[#111111]">
+                  Hapus Karyawan &ldquo;{deleteTarget.displayName}&rdquo;?
+                </h2>
+                <p className="text-xs text-[#6B6B68] mt-1 leading-relaxed">
+                  Karyawan akan dihapus dari daftar Manajemen Karyawan,
+                  Manajemen Cabang, dan pilihan PIC Kasir. Jika karyawan pernah
+                  mencatat transaksi (misal resign),{' '}
+                  <strong>
+                    seluruh transaksi lama atas namanya tetap tampil utuh
+                  </strong>{' '}
+                  di catatan transaksi dan laporan keuangan.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleConfirmDelete()}
+                disabled={deleting}
+                className="bg-[#991B1B] text-white hover:bg-[#7F1D1D]"
+              >
+                {deleting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Menghapus...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    Ya, Hapus Karyawan
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
         </div>
       )}

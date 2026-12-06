@@ -16,6 +16,7 @@ const patchBranchSchema = z.object({
   maxGpsAccuracyMeters: z.number().int().min(5).max(1000).optional(),
   allowNegativeStock: z.boolean().optional(),
   isActive: z.boolean().optional(),
+  assignedEmployeeIds: z.array(z.string().uuid()).optional(),
 });
 
 export async function PATCH(

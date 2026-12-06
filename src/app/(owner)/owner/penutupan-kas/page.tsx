@@ -127,7 +127,7 @@ export default function OwnerCashClosingPage() {
         </p>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
           Penutupan{' '}
-          <span className="font-serif italic font-normal">Kas</span>
+          <span className="font-bold">Kas</span>
         </h1>
       </div>
 

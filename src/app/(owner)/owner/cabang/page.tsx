@@ -10,6 +10,7 @@ import {
   MapPin,
   Navigation,
   Plus,
+  Users,
   X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
@@ -17,6 +18,22 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+
+interface BranchEmployeeBrief {
+  id: string;
+  displayName: string;
+  isActive: boolean;
+  userRole: string;
+}
+
+interface AllEmployeeOption {
+  id: string;
+  displayName: string;
+  branchId: string;
+  branchName: string;
+  isActive: boolean;
+  userRole: string;
+}
 
 interface BranchRow {
   id: string;
@@ -31,21 +48,29 @@ interface BranchRow {
   allowNegativeStock: boolean;
   isActive: boolean;
   hasActiveEmployeePin: boolean;
+  employees?: BranchEmployeeBrief[];
 }
 
 export default function OwnerBranchesPage() {
   const [branches, setBranches] = React.useState<BranchRow[]>([]);
+  const [allEmployees, setAllEmployees] = React.useState<AllEmployeeOption[]>(
+    []
+  );
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
   // Edit GPS / Config Modal
   const [editTarget, setEditTarget] = React.useState<BranchRow | null>(null);
+  const [editName, setEditName] = React.useState('');
   const [editLat, setEditLat] = React.useState('');
   const [editLng, setEditLng] = React.useState('');
   const [editRadius, setEditRadius] = React.useState('3');
   const [editAccuracy, setEditAccuracy] = React.useState('25');
   const [editAllowNeg, setEditAllowNeg] = React.useState(false);
   const [editAddress, setEditAddress] = React.useState('');
+  const [editAssignedEmpIds, setEditAssignedEmpIds] = React.useState<string[]>(
+    []
+  );
   const [savingEdit, setSavingEdit] = React.useState(false);
   const [locatingGps, setLocatingGps] = React.useState(false);
 
@@ -69,10 +94,14 @@ export default function OwnerBranchesPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await apiFetch<{ branches: BranchRow[] }>(
-        '/api/internal/owner/branches'
-      );
-      setBranches(res.branches || []);
+      const [branchRes, empRes] = await Promise.all([
+        apiFetch<{ branches: BranchRow[] }>('/api/internal/owner/branches'),
+        apiFetch<{ employees: AllEmployeeOption[] }>(
+          '/api/internal/owner/employees'
+        ),
+      ]);
+      setBranches(branchRes.branches || []);
+      setAllEmployees(empRes.employees || []);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
@@ -90,13 +119,25 @@ export default function OwnerBranchesPage() {
 
   const openEdit = (b: BranchRow) => {
     setEditTarget(b);
+    setEditName(b.name);
     setEditLat(b.latitude);
     setEditLng(b.longitude);
     setEditRadius(String(b.radiusMeters));
     setEditAccuracy(String(b.maxGpsAccuracyMeters));
     setEditAllowNeg(b.allowNegativeStock);
     setEditAddress(b.address);
+    setEditAssignedEmpIds(
+      allEmployees.filter((e) => e.branchId === b.id).map((e) => e.id)
+    );
     setErrorMsg(null);
+  };
+
+  const toggleBranchEmployee = (empId: string) => {
+    setEditAssignedEmpIds((prev) =>
+      prev.includes(empId)
+        ? prev.filter((id) => id !== empId)
+        : [...prev, empId]
+    );
   };
 
   const captureCurrentGps = (onResult: (lat: string, lng: string) => void) => {
@@ -130,12 +171,14 @@ export default function OwnerBranchesPage() {
       await apiFetch(`/api/internal/owner/branches/${editTarget.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
+          name: editName.trim(),
           address: editAddress.trim(),
           latitude: editLat.trim(),
           longitude: editLng.trim(),
           radiusMeters: Number(editRadius) || 3,
           maxGpsAccuracyMeters: Number(editAccuracy) || 25,
           allowNegativeStock: editAllowNeg,
+          assignedEmployeeIds: editAssignedEmpIds,
         }),
       });
       setEditTarget(null);
@@ -221,7 +264,7 @@ export default function OwnerBranchesPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Manajemen{' '}
-            <span className="font-serif italic font-normal">Cabang</span>
+            <span className="font-bold">Cabang</span>
           </h1>
           <p className="text-sm text-[#6B6B68] mt-1">
             Kalibrasi titik koordinat toko, batas radius GPS (default 3m), dan
@@ -296,6 +339,31 @@ export default function OwnerBranchesPage() {
                   </div>
                 </div>
 
+                {/* Integrated Employee List for this Branch */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-[#6B6B68] flex items-center gap-1.5">
+                    <Users className="h-3.5 w-3.5" />
+                    Karyawan / PIC Cabang ({b.employees?.length ?? 0})
+                  </p>
+                  {b.employees && b.employees.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {b.employees.map((emp) => (
+                        <Badge
+                          key={emp.id}
+                          variant={emp.isActive ? 'secondary' : 'danger'}
+                        >
+                          {emp.displayName}
+                          {!emp.isActive ? ' (Nonaktif)' : ''}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#9A9A95]">
+                      Belum ada karyawan ditugaskan di cabang ini.
+                    </p>
+                  )}
+                </div>
+
                 <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
@@ -332,10 +400,10 @@ export default function OwnerBranchesPage() {
             className="fixed inset-0 bg-[#111111]/35"
             onClick={() => !savingEdit && setEditTarget(null)}
           />
-          <div className="relative z-10 w-full max-w-md rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-xl space-y-4">
+          <div className="relative z-10 w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-[#111111]">
-                Kalibrasi GPS — {editTarget.name}
+                Ubah Cabang &amp; Kalibrasi GPS
               </h2>
               <button
                 type="button"
@@ -365,6 +433,17 @@ export default function OwnerBranchesPage() {
             </Button>
 
             <form onSubmit={handleSaveEdit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                  Nama Cabang *
+                </label>
+                <Input
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="Contoh: Cabang Utama / Cabang Bekasi"
+                  required
+                />
+              </div>
               <div>
                 <label className="block text-xs font-medium text-[#6B6B68] mb-1">
                   Alamat Cabang
@@ -429,6 +508,54 @@ export default function OwnerBranchesPage() {
                   />
                 </div>
               </div>
+              {/* Integrated Employee Assignment Picker */}
+              <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-2">
+                <div>
+                  <p className="text-xs font-semibold text-[#111111]">
+                    Pilih Karyawan / PIC di Cabang Ini
+                  </p>
+                  <p className="text-[11px] text-[#6B6B68]">
+                    Terintegrasi dengan Manajemen Karyawan. Karyawan cabang lain
+                    yang dicentang akan otomatis dipindahkan ke cabang ini.
+                  </p>
+                </div>
+                {allEmployees.length === 0 ? (
+                  <p className="text-xs text-[#9A9A95]">
+                    Belum ada karyawan terdaftar di Manajemen Karyawan.
+                  </p>
+                ) : (
+                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                    {allEmployees.map((emp) => {
+                      const checked = editAssignedEmpIds.includes(emp.id);
+                      const isOtherBranch = emp.branchId !== editTarget.id;
+                      return (
+                        <label
+                          key={emp.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[#EAEAE8] bg-white px-3 py-2 text-xs cursor-pointer hover:bg-[#FAFAF9]"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleBranchEmployee(emp.id)}
+                              className="h-4 w-4 accent-[#111111] shrink-0"
+                            />
+                            <span className="font-medium text-[#111111] truncate">
+                              {emp.displayName}
+                            </span>
+                          </span>
+                          <span className="text-[10px] text-[#6B6B68] shrink-0">
+                            {isOtherBranch
+                              ? `Saat ini: ${emp.branchName}`
+                              : 'Cabang ini'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <label className="flex items-center gap-2 text-xs text-[#111111]">
                 <input
                   type="checkbox"

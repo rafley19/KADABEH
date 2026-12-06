@@ -68,7 +68,7 @@ export default function CashierPricesPage() {
         </p>
         <h1 className="text-2xl font-bold tracking-tight text-[#111111] mt-1">
           Daftar Harga{' '}
-          <span className="font-serif italic font-normal">Produk</span>
+          <span className="font-bold">Produk</span>
         </h1>
       </div>
 

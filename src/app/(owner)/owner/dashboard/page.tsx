@@ -62,7 +62,7 @@ export default async function OwnerDashboardPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Dashboard{' '}
-            <span className="font-serif italic font-normal">Owner</span>
+            <span className="font-bold">Owner</span>
           </h1>
           <p className="text-sm text-[#6B6B68] mt-1">
             Pantau omzet hari ini, verifikasi bukti transfer, kelola katalog

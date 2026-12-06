@@ -75,7 +75,7 @@ export default function CashierStockPage() {
         </p>
         <h1 className="text-2xl font-bold tracking-tight text-[#111111] mt-1">
           Stok{' '}
-          <span className="font-serif italic font-normal">Cabang</span>
+          <span className="font-bold">Cabang</span>
         </h1>
       </div>
 

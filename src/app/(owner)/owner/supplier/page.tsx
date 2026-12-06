@@ -114,7 +114,7 @@ export default function OwnerSuppliersPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Manajemen{' '}
-            <span className="font-serif italic font-normal">Supplier</span>
+            <span className="font-bold">Supplier</span>
           </h1>
         </div>
         <Button

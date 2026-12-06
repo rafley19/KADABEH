@@ -80,7 +80,7 @@ export default function OwnerReportsPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Laporan{' '}
-            <span className="font-serif italic font-normal">Keuangan</span>
+            <span className="font-bold">Keuangan</span>
           </h1>
         </div>
 

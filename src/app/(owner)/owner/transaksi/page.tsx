@@ -9,6 +9,7 @@ import {
   Printer,
   Receipt,
   Search,
+  Trash2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import { formatRupiah, formatWibDateTime } from '@/lib/money';
@@ -65,6 +66,13 @@ export default function OwnerTransactionsPage() {
     null
   );
 
+  // Multi-select delete state
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [deleteModalOpen, setDeleteModalOpen] = React.useState(false);
+  const [restoreStockOnDelete, setRestoreStockOnDelete] = React.useState(true);
+  const [deletingOrders, setDeletingOrders] = React.useState(false);
+  const [actionNotice, setActionNotice] = React.useState<string | null>(null);
+
   const loadOrders = React.useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -77,6 +85,7 @@ export default function OwnerTransactionsPage() {
         `/api/internal/owner/orders${query}`
       );
       setOrders(res.orders || []);
+      setSelectedIds([]);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
@@ -140,6 +149,62 @@ export default function OwnerTransactionsPage() {
     );
   }, [orders, search]);
 
+  const allVisibleSelected =
+    filtered.length > 0 && filtered.every((o) => selectedIds.includes(o.id));
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filtered.map((o) => o.id));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleConfirmDeleteSelected = async () => {
+    if (selectedIds.length === 0 || deletingOrders) return;
+    setDeletingOrders(true);
+    setErrorMsg(null);
+    setActionNotice(null);
+    try {
+      const res = await apiFetch<{
+        deletedCount: number;
+        deletedOrderNumbers: string[];
+        stockRestored: boolean;
+      }>('/api/internal/owner/orders', {
+        method: 'DELETE',
+        body: JSON.stringify({
+          orderIds: selectedIds,
+          restoreStock: restoreStockOnDelete,
+        }),
+      });
+      setActionNotice(
+        `${res.deletedCount} transaksi (${res.deletedOrderNumbers
+          .map((n) => `#${n}`)
+          .join(', ')}) berhasil dihapus${
+          res.stockRestored ? ' dan stok produk telah dikembalikan.' : '.'
+        }`
+      );
+      setDeleteModalOpen(false);
+      setSelectedIds([]);
+      await loadOrders();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus transaksi terpilih.'
+      );
+      setDeleteModalOpen(false);
+    } finally {
+      setDeletingOrders(false);
+    }
+  };
+
   const totals = React.useMemo(() => {
     return filtered.reduce(
       (acc, o) => {
@@ -163,7 +228,7 @@ export default function OwnerTransactionsPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Daftar{' '}
-            <span className="font-serif italic font-normal">Transaksi</span>
+            <span className="font-bold">Transaksi</span>
           </h1>
         </div>
 
@@ -244,12 +309,36 @@ export default function OwnerTransactionsPage() {
         </div>
       )}
 
+      {actionNotice && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#D1FAE5] bg-[#ECFDF5] px-4 py-3 text-sm text-[#065F46]">
+          <span>{actionNotice}</span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-xs font-medium underline underline-offset-2 shrink-0"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2">
             <Receipt className="h-4 w-4" />
             Transaksi Tercatat
           </CardTitle>
+          {selectedIds.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setDeleteModalOpen(true)}
+              className="bg-[#991B1B] text-white hover:bg-[#7F1D1D]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Hapus Terpilih ({selectedIds.length})
+            </Button>
+          )}
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -266,6 +355,15 @@ export default function OwnerTransactionsPage() {
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#EAEAE8] text-xs text-[#6B6B68]">
+                    <th className="pb-2.5 pr-3 w-8">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAll}
+                        aria-label="Pilih semua transaksi"
+                        className="h-4 w-4 rounded accent-[#111111] cursor-pointer"
+                      />
+                    </th>
                     <th className="pb-2.5 font-medium">No. Struk &amp; Waktu</th>
                     <th className="pb-2.5 font-medium">PIC / Cabang</th>
                     <th className="pb-2.5 font-medium">Pembayaran</th>
@@ -275,88 +373,149 @@ export default function OwnerTransactionsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAEAE8]">
-                  {filtered.map((ord) => (
-                    <tr key={ord.id}>
-                      <td className="py-3 pr-3 tabular-nums">
-                        <p className="font-bold text-[#111111]">
-                          #{ord.orderNumber}
-                        </p>
-                        <p className="text-[11px] text-[#6B6B68]">
-                          {formatWibDateTime(ord.createdAt)}
-                        </p>
-                      </td>
-                      <td className="py-3 pr-3">
-                        <p className="font-medium text-[#111111]">
-                          {ord.picName}
-                        </p>
-                        <p className="text-xs text-[#6B6B68]">
-                          {ord.branchName}
-                        </p>
-                      </td>
-                      <td className="py-3 pr-3 space-y-1">
-                        <p className="text-xs font-medium text-[#111111]">
-                          {methodText(ord.paymentMethod)}
-                        </p>
-                        <Badge
-                          variant={
-                            ord.paymentStatus === 'paid'
-                              ? 'success'
-                              : ord.paymentStatus === 'waiting_verification'
-                                ? 'warning'
-                                : 'secondary'
-                          }
-                        >
-                          {ord.paymentStatus === 'paid'
-                            ? 'Lunas'
-                            : ord.paymentStatus === 'waiting_verification'
-                              ? 'Cek Bukti Transfer'
-                              : ord.paymentStatus}
-                        </Badge>
-                      </td>
-                      <td className="py-3 pr-3 text-right font-bold tabular-nums text-[#111111]">
-                        {formatRupiah(ord.totalIdr)}
-                      </td>
-                      <td className="py-3 pr-3 text-right font-medium tabular-nums text-[#166534]">
-                        {formatRupiah(ord.grossProfitIdr)}
-                      </td>
-                      <td className="py-3 text-right">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          {ord.proofUrl && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setProofViewerUrl(ord.proofUrl)}
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                              Bukti
-                            </Button>
-                          )}
-                          {ord.paymentStatus === 'waiting_verification' && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => void handleVerifyTransfer(ord.id)}
-                              disabled={verifyingId === ord.id}
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              {verifyingId === ord.id ? '...' : 'Verifikasi'}
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => void handleOpenReprint(ord.id)}
-                            disabled={loadingReceiptId === ord.id}
+                  {filtered.map((ord) => {
+                    const isSuperseded =
+                      !ord.isFinalActive || ord.orderStatus === 'superseded';
+                    const isChecked = selectedIds.includes(ord.id);
+
+                    return (
+                      <tr
+                        key={ord.id}
+                        className={
+                          isSuperseded
+                            ? 'bg-[#FEF2F2]/60'
+                            : isChecked
+                              ? 'bg-[#FAFAF9]'
+                              : ''
+                        }
+                      >
+                        <td className="py-3 pr-3 align-middle">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectOne(ord.id)}
+                            aria-label={`Pilih transaksi #${ord.orderNumber}`}
+                            className="h-4 w-4 rounded accent-[#111111] cursor-pointer"
+                          />
+                        </td>
+                        <td className="py-3 pr-3 tabular-nums">
+                          <p
+                            className={`font-bold ${
+                              isSuperseded ? 'text-[#991B1B]' : 'text-[#111111]'
+                            }`}
                           >
-                            <Printer className="h-3.5 w-3.5" />
-                            Struk
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            #{ord.orderNumber}
+                          </p>
+                          <p className="text-[11px] text-[#6B6B68]">
+                            {formatWibDateTime(ord.createdAt)}
+                          </p>
+                        </td>
+                        <td className="py-3 pr-3">
+                          <p className="font-medium text-[#111111]">
+                            {ord.picName}
+                          </p>
+                          <p className="text-xs text-[#6B6B68]">
+                            {ord.branchName}
+                          </p>
+                        </td>
+                        <td className="py-3 pr-3 space-y-1">
+                          <p className="text-xs font-medium text-[#111111]">
+                            {methodText(ord.paymentMethod)}
+                          </p>
+                          {isSuperseded ? (
+                            <Badge variant="danger">Direvisi</Badge>
+                          ) : (
+                            <Badge
+                              variant={
+                                ord.paymentStatus === 'paid'
+                                  ? 'success'
+                                  : ord.paymentStatus === 'waiting_verification'
+                                    ? 'warning'
+                                    : 'secondary'
+                              }
+                            >
+                              {ord.paymentStatus === 'paid'
+                                ? 'Lunas'
+                                : ord.paymentStatus === 'waiting_verification'
+                                  ? 'Cek Bukti Transfer'
+                                  : ord.paymentStatus}
+                            </Badge>
+                          )}
+                        </td>
+                        <td className="py-3 pr-3 text-right tabular-nums">
+                          {isSuperseded ? (
+                            <div>
+                              <p className="font-bold text-[#991B1B]">Rp 0</p>
+                              <p className="text-[11px] text-[#991B1B]/75 line-through">
+                                {formatRupiah(ord.totalIdr)}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="font-bold text-[#111111]">
+                              {formatRupiah(ord.totalIdr)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 pr-3 text-right tabular-nums">
+                          {isSuperseded ? (
+                            <div>
+                              <p className="font-semibold text-[#991B1B]">
+                                Rp 0
+                              </p>
+                              <p className="text-[10px] text-[#991B1B]/80">
+                                Diganti revisi
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="font-medium text-[#166534]">
+                              {formatRupiah(ord.grossProfitIdr)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            {ord.proofUrl && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setProofViewerUrl(ord.proofUrl)}
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                Bukti
+                              </Button>
+                            )}
+                            {!isSuperseded &&
+                              ord.paymentStatus === 'waiting_verification' && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  onClick={() =>
+                                    void handleVerifyTransfer(ord.id)
+                                  }
+                                  disabled={verifyingId === ord.id}
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  {verifyingId === ord.id
+                                    ? '...'
+                                    : 'Verifikasi'}
+                                </Button>
+                              )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => void handleOpenReprint(ord.id)}
+                              disabled={loadingReceiptId === ord.id}
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              Struk
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -401,6 +560,76 @@ export default function OwnerTransactionsPage() {
           isReprint={receiptModal.isReprint}
           onClose={() => setReceiptModal(null)}
         />
+      )}
+
+      {/* Delete Selected Transactions Confirmation Modal */}
+      {deleteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#111111]/45 backdrop-blur-[1px]"
+            onClick={() => !deletingOrders && setDeleteModalOpen(false)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FEF2F2] text-[#991B1B]">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-[#111111]">
+                  Hapus {selectedIds.length} Transaksi Terpilih?
+                </h2>
+                <p className="text-xs text-[#6B6B68] mt-1 leading-relaxed">
+                  Transaksi yang dihapus akan dibersihkan permanen beserta data
+                  item, pembayaran, dan pasangan revisinya (jika ada). Aksi ini
+                  tidak bisa dibatalkan.
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={restoreStockOnDelete}
+                onChange={(e) => setRestoreStockOnDelete(e.target.checked)}
+                disabled={deletingOrders}
+                className="mt-0.5 h-4 w-4 accent-[#111111]"
+              />
+              <span className="text-xs text-[#111111] leading-snug">
+                <strong>Kembalikan stok produk</strong> dari transaksi aktif
+                yang dihapus ke inventori cabang.
+              </span>
+            </label>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteModalOpen(false)}
+                disabled={deletingOrders}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleConfirmDeleteSelected()}
+                disabled={deletingOrders}
+                className="bg-[#991B1B] text-white hover:bg-[#7F1D1D]"
+              >
+                {deletingOrders ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Menghapus...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    Ya, Hapus Permanen
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

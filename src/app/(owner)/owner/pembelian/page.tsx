@@ -251,7 +251,7 @@ export default function OwnerPurchasesPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Pembelian{' '}
-            <span className="font-serif italic font-normal">Stok</span>
+            <span className="font-bold">Stok</span>
           </h1>
           <p className="text-sm text-[#6B6B68] mt-1">
             Saat barang ditandai diterima, stok bertambah otomatis dan Harga

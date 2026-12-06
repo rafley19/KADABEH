@@ -74,9 +74,9 @@ export default function OwnerProductsPage() {
   const [initialStockBase, setInitialStockBase] = React.useState('10');
   const [lowStockThresholdBase, setLowStockThresholdBase] = React.useState('5');
   const [isActive, setIsActive] = React.useState(true);
-  const [extraUnitId, setExtraUnitId] = React.useState('');
-  const [extraUnitMultiplier, setExtraUnitMultiplier] = React.useState('');
-  const [extraUnitPrice, setExtraUnitPrice] = React.useState('');
+  const [extraUnitsList, setExtraUnitsList] = React.useState<
+    Array<{ unitId: string; toBaseMultiplier: string; salePriceIdr: string }>
+  >([]);
 
   // Delete Confirmation Modal
   const [deleteTarget, setDeleteTarget] =
@@ -131,9 +131,7 @@ export default function OwnerProductsPage() {
     setInitialStockBase('10');
     setLowStockThresholdBase('5');
     setIsActive(true);
-    setExtraUnitId('');
-    setExtraUnitMultiplier('');
-    setExtraUnitPrice('');
+    setExtraUnitsList([]);
     setFormError(null);
     setModalOpen(true);
   };
@@ -142,7 +140,9 @@ export default function OwnerProductsPage() {
     const baseOpt =
       prod.saleOptions.find((o) => o.unitId === prod.baseUnitId) ??
       prod.saleOptions[0];
-    const extraOpt = prod.saleOptions.find((o) => o.unitId !== prod.baseUnitId);
+    const extraOpts = prod.saleOptions.filter(
+      (o) => o.unitId !== prod.baseUnitId
+    );
 
     setEditingProduct(prod);
     setName(prod.name);
@@ -156,14 +156,13 @@ export default function OwnerProductsPage() {
     setInitialStockBase(formatQty(prod.qtyOnHandBase));
     setLowStockThresholdBase(formatQty(prod.lowStockThresholdBase));
     setIsActive(prod.isActive);
-    setExtraUnitId(extraOpt?.unitId ?? '');
-    setExtraUnitMultiplier(
-      extraOpt ? formatQty(extraOpt.toBaseMultiplier) : ''
-    );
-    setExtraUnitPrice(
-      extraOpt && Number(extraOpt.salePriceIdr) > 0
-        ? formatWholeMoney(extraOpt.salePriceIdr)
-        : ''
+    setExtraUnitsList(
+      extraOpts.map((opt) => ({
+        unitId: opt.unitId,
+        toBaseMultiplier: formatQty(opt.toBaseMultiplier),
+        salePriceIdr:
+          Number(opt.salePriceIdr) > 0 ? formatWholeMoney(opt.salePriceIdr) : '',
+      }))
     );
     setFormError(null);
     setModalOpen(true);
@@ -205,17 +204,32 @@ export default function OwnerProductsPage() {
       return;
     }
 
+    const preparedExtraUnits: Array<{
+      unitId: string;
+      toBaseMultiplier: string;
+      salePriceIdr?: string;
+    }> = [];
+    for (const row of extraUnitsList) {
+      if (!row.unitId || row.unitId === baseUnitId) continue;
+      const multStr = row.toBaseMultiplier.replace(',', '.').trim();
+      const multNum = Number(multStr);
+      if (!multStr || !Number.isFinite(multNum) || multNum <= 0) {
+        setFormError(
+          'Isi konversi pada aturan satuan tambahan harus berupa angka lebih dari 0.'
+        );
+        return;
+      }
+      const cleanExtraPrice = row.salePriceIdr.replace(/[^\d]/g, '');
+      preparedExtraUnits.push({
+        unitId: row.unitId,
+        toBaseMultiplier: multStr,
+        ...(cleanExtraPrice ? { salePriceIdr: cleanExtraPrice } : {}),
+      });
+    }
+
     const extraUnits =
-      extraUnitId && extraUnitMultiplier.trim()
-        ? [
-            {
-              unitId: extraUnitId,
-              toBaseMultiplier: extraUnitMultiplier.replace(',', '.').trim(),
-              ...(extraUnitPrice.replace(/[^\d]/g, '')
-                ? { salePriceIdr: extraUnitPrice.replace(/[^\d]/g, '') }
-                : {}),
-            },
-          ]
+      preparedExtraUnits.length > 0
+        ? preparedExtraUnits
         : editingProduct
           ? []
           : undefined;
@@ -375,7 +389,7 @@ export default function OwnerProductsPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Manajemen{' '}
-            <span className="font-serif italic font-normal">Produk</span>
+            <span className="font-bold">Produk</span>
           </h1>
           <p className="text-sm text-[#6B6B68] mt-1">
             Tambahkan produk ayam, telur, atau olahan yang ingin dijual. Produk
@@ -494,7 +508,12 @@ export default function OwnerProductsPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((prod) => {
-            const defaultOpt = prod.saleOptions[0];
+            const defaultOpt =
+              prod.saleOptions.find((o) => o.unitId === prod.baseUnitId) ??
+              prod.saleOptions[0];
+            const extraRules = prod.saleOptions.filter(
+              (o) => o.unitId !== prod.baseUnitId
+            );
             const salePrice = Number(defaultOpt?.salePriceIdr ?? 0);
             const costWac = Number(prod.wacCostPerBaseUnitIdr ?? 0);
             const estMargin = salePrice - costWac;
@@ -502,45 +521,83 @@ export default function OwnerProductsPage() {
             return (
               <Card
                 key={prod.id}
-                className={`p-4 flex flex-col justify-between gap-4 transition-opacity ${
+                className={`p-4 rounded-3xl flex flex-col justify-between gap-3.5 transition-opacity ${
                   prod.isActive ? '' : 'opacity-65'
                 }`}
               >
                 <div className="space-y-3">
-                  <div className="flex items-start gap-3">
+                  {/* Uncropped full-view product photo showcase */}
+                  <div className="relative h-40 w-full rounded-2xl bg-[#FAFAF9] border border-[#F0F0ED] p-3 flex items-center justify-center">
                     {prod.photoUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={prod.photoUrl}
                         alt={prod.name}
-                        className="h-16 w-16 shrink-0 rounded-2xl object-cover border border-[#EAEAE8] bg-[#FAFAF9]"
+                        className="max-h-full max-w-full object-contain"
                       />
                     ) : (
-                      <div className="h-16 w-16 shrink-0 rounded-2xl border border-[#EAEAE8] bg-[#F5F5F4] flex items-center justify-center text-lg font-serif italic text-[#6B6B68]">
+                      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white border border-[#EAEAE8] text-xl font-semibold text-[#6B6B68]">
                         {prod.name.slice(0, 2).toUpperCase()}
                       </div>
                     )}
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <Badge variant="secondary">{prod.categoryName}</Badge>
-                        {!prod.isActive && (
-                          <Badge variant="danger">Nonaktif</Badge>
-                        )}
-                      </div>
-                      <h3 className="text-sm font-semibold text-[#111111] mt-1 truncate">
-                        {prod.name}
-                      </h3>
-                      <p className="text-[11px] text-[#9A9A95] tabular-nums">
-                        SKU: {prod.sku} • Dasar: {prod.baseUnitCode}
-                      </p>
+                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                      <Badge variant="secondary" className="whitespace-nowrap">
+                        {prod.categoryName}
+                      </Badge>
+                      {!prod.isActive && (
+                        <Badge variant="danger" className="whitespace-nowrap">
+                          Nonaktif
+                        </Badge>
+                      )}
+                    </div>
+
+                    <div className="absolute top-2.5 right-2.5">
+                      <Badge
+                        className="whitespace-nowrap"
+                        variant={
+                          prod.stockStatus === 'habis'
+                            ? 'danger'
+                            : prod.stockStatus === 'menipis'
+                              ? 'warning'
+                              : 'success'
+                        }
+                      >
+                        {prod.stockStatus === 'habis'
+                          ? 'Stok Habis'
+                          : prod.stockStatus === 'menipis'
+                            ? 'Stok Menipis'
+                            : 'Stok Aman'}
+                      </Badge>
                     </div>
                   </div>
 
-                  {prod.description && (
-                    <p className="text-xs text-[#6B6B68] line-clamp-2">
-                      {prod.description}
+                  <div className="text-center space-y-0.5 px-1">
+                    <h3 className="text-base font-bold text-[#111111] truncate">
+                      {prod.name}
+                    </h3>
+                    <p className="text-[11px] text-[#8A8A85] tabular-nums">
+                      SKU: {prod.sku} • Satuan Dasar: {prod.baseUnitCode}
                     </p>
+                    {prod.description && (
+                      <p className="text-xs text-[#6B6B68] line-clamp-1 pt-0.5">
+                        {prod.description}
+                      </p>
+                    )}
+                  </div>
+
+                  {extraRules.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {extraRules.map((rule) => (
+                        <span
+                          key={rule.unitId}
+                          className="rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-2.5 py-0.5 text-[11px] font-medium text-[#111111] tabular-nums"
+                        >
+                          1 {rule.unitCode} = {formatQty(rule.toBaseMultiplier)}{' '}
+                          {prod.baseUnitCode}
+                        </span>
+                      ))}
+                    </div>
                   )}
 
                   {/* Pricing & Margin (Owner Only!) */}
@@ -580,52 +637,38 @@ export default function OwnerProductsPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#EAEAE8]">
-                  <Badge
-                    variant={
-                      prod.stockStatus === 'habis'
-                        ? 'danger'
-                        : prod.stockStatus === 'menipis'
-                          ? 'warning'
-                          : 'success'
-                    }
+                {/* Clean Single-Row Action Bar */}
+                <div className="flex items-center gap-2 pt-2.5 border-t border-[#EAEAE8]">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openEditModal(prod)}
+                    className="flex-1 whitespace-nowrap"
                   >
-                    {prod.stockStatus === 'habis'
-                      ? 'Stok Habis'
-                      : prod.stockStatus === 'menipis'
-                        ? 'Stok Menipis'
-                        : 'Stok Aman'}
-                  </Badge>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => openEditModal(prod)}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      Ubah
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handleToggleActive(prod)}
-                    >
-                      {prod.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setDeleteTarget(prod)}
-                      className="text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
-                      title="Hapus produk"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
+                    <Pencil className="h-3.5 w-3.5" />
+                    Ubah
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleToggleActive(prod)}
+                    className="flex-1 whitespace-nowrap"
+                  >
+                    {prod.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDeleteTarget(prod)}
+                    className="shrink-0 px-2.5 border-[#FEE2E2] text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                    title="Hapus produk"
+                    aria-label={`Hapus ${prod.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
                 </div>
               </Card>
             );
@@ -864,49 +907,159 @@ export default function OwnerProductsPage() {
                 </label>
               )}
 
-              {/* Optional Secondary Unit Conversion */}
-              <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-2.5">
-                <p className="text-xs font-semibold text-[#111111]">
-                  Satuan Jual Tambahan (Opsional)
-                </p>
-                <p className="text-[11px] text-[#6B6B68]">
-                  Contoh: Produk dasar <strong>butir</strong>, tambah satuan{' '}
-                  <strong>tray</strong> dengan konversi <strong>30</strong>{' '}
-                  butir per tray.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <select
-                    value={extraUnitId}
-                    onChange={(e) => setExtraUnitId(e.target.value)}
+              {/* Multi-row Unit Conversion Rules (e.g., 1 kg = 14 butir) */}
+              <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[#111111]">
+                      Aturan Konversi Satuan Produk (Opsional)
+                    </p>
+                    <p className="text-[11px] text-[#6B6B68] mt-0.5">
+                      Contoh Telur (satuan dasar{' '}
+                      <strong>
+                        {meta.units.find((u) => u.id === baseUnitId)?.code ??
+                          'butir'}
+                      </strong>
+                      ): atur <strong>1 kg = 14 butir</strong> atau{' '}
+                      <strong>1 tray = 30 butir</strong>. Saat customer beli 1
+                      kg, stok otomatis berkurang 14 butir.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
                     disabled={submitting}
-                    className="h-10 rounded-xl border border-[#EAEAE8] bg-white px-3 text-xs text-[#111111]"
+                    onClick={() => {
+                      const usedIds = new Set([
+                        baseUnitId,
+                        ...extraUnitsList.map((r) => r.unitId),
+                      ]);
+                      const nextUnit = meta.units.find(
+                        (u) => !usedIds.has(u.id)
+                      );
+                      setExtraUnitsList((prev) => [
+                        ...prev,
+                        {
+                          unitId: nextUnit?.id ?? '',
+                          toBaseMultiplier: '',
+                          salePriceIdr: '',
+                        },
+                      ]);
+                    }}
+                    className="shrink-0 whitespace-nowrap"
                   >
-                    <option value="">Tidak ada</option>
-                    {meta.units
-                      .filter((u) => u.id !== baseUnitId)
-                      .map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.code})
-                        </option>
-                      ))}
-                  </select>
-                  <Input
-                    value={extraUnitMultiplier}
-                    onChange={(e) => setExtraUnitMultiplier(e.target.value)}
-                    placeholder="Isi dlm satuan dasar"
-                    className="h-10 text-xs tabular-nums bg-white"
-                    disabled={!extraUnitId || submitting}
-                  />
-                  <Input
-                    value={extraUnitPrice}
-                    onChange={(e) =>
-                      setExtraUnitPrice(e.target.value.replace(/[^\d]/g, ''))
-                    }
-                    placeholder="Harga khusus (opsional)"
-                    className="h-10 text-xs tabular-nums bg-white"
-                    disabled={!extraUnitId || submitting}
-                  />
+                    <Plus className="h-3.5 w-3.5" />
+                    Tambah Aturan
+                  </Button>
                 </div>
+
+                {extraUnitsList.length === 0 ? (
+                  <p className="text-[11px] text-[#9A9A95]">
+                    Belum ada aturan konversi tambahan. Produk dijual dalam
+                    satuan dasar saja.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {extraUnitsList.map((row, idx) => {
+                      const baseCode =
+                        meta.units.find((u) => u.id === baseUnitId)?.code ??
+                        'dasar';
+                      return (
+                        <div
+                          key={idx}
+                          className="rounded-xl border border-[#EAEAE8] bg-white p-2.5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold text-[#111111]">
+                              1
+                            </span>
+                            <select
+                              value={row.unitId}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setExtraUnitsList((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, unitId: val } : item
+                                  )
+                                );
+                              }}
+                              disabled={submitting}
+                              className="h-9 flex-1 min-w-[120px] rounded-xl border border-[#EAEAE8] bg-[#FAFAF9] px-2.5 text-xs text-[#111111]"
+                            >
+                              <option value="">Pilih satuan</option>
+                              {meta.units
+                                .filter((u) => u.id !== baseUnitId)
+                                .map((u) => (
+                                  <option key={u.id} value={u.id}>
+                                    {u.name} ({u.code})
+                                  </option>
+                                ))}
+                            </select>
+                            <span className="text-xs font-semibold text-[#6B6B68]">
+                              =
+                            </span>
+                            <Input
+                              inputMode="decimal"
+                              value={row.toBaseMultiplier}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setExtraUnitsList((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, toBaseMultiplier: val }
+                                      : item
+                                  )
+                                );
+                              }}
+                              placeholder="14"
+                              className="h-9 w-24 text-xs tabular-nums bg-[#FAFAF9]"
+                              disabled={submitting}
+                            />
+                            <span className="text-xs font-medium text-[#111111]">
+                              {baseCode}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() =>
+                                setExtraUnitsList((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="ml-auto flex h-8 w-8 items-center justify-center rounded-lg border border-[#FEE2E2] text-[#991B1B] hover:bg-[#FEF2F2]"
+                              title="Hapus aturan"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <div>
+                            <Input
+                              inputMode="numeric"
+                              value={row.salePriceIdr}
+                              onChange={(e) => {
+                                const val = e.target.value.replace(/[^\d]/g, '');
+                                setExtraUnitsList((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, salePriceIdr: val }
+                                      : item
+                                  )
+                                );
+                              }}
+                              placeholder={`Harga jual per 1 ${
+                                meta.units.find((u) => u.id === row.unitId)
+                                  ?.code ?? 'satuan'
+                              } (opsional, kosong = otomatis)`}
+                              className="h-9 text-xs tabular-nums bg-[#FAFAF9]"
+                              disabled={submitting}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>

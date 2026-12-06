@@ -100,7 +100,7 @@ export default function OwnerSettingsPage() {
         </p>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
           Pengaturan{' '}
-          <span className="font-serif italic font-normal">Aplikasi</span>
+          <span className="font-bold">Aplikasi</span>
         </h1>
       </div>
 

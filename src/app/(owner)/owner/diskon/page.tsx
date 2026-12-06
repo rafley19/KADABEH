@@ -120,7 +120,7 @@ export default function OwnerDiscountsPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Manajemen{' '}
-            <span className="font-serif italic font-normal">Diskon</span>
+            <span className="font-bold">Diskon</span>
           </h1>
           <p className="text-sm text-[#6B6B68] mt-1">
             Buat kode diskon yang bisa digunakan kasir di layar POS dengan

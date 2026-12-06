@@ -128,7 +128,7 @@ export default function OwnerTransactionIssuesPage() {
         </p>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
           Laporan Kesalahan{' '}
-          <span className="font-serif italic font-normal">Transaksi</span>
+          <span className="font-bold">Transaksi</span>
         </h1>
         <p className="text-sm text-[#6B6B68] mt-1">
           Karyawan hanya dapat merevisi transaksi dalam ≤ 24 jam. Owner dapat

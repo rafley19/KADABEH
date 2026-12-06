@@ -141,7 +141,7 @@ export default function OwnerReceiptSettingsPage() {
         </p>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
           Pengaturan{' '}
-          <span className="font-serif italic font-normal">Struk</span>
+          <span className="font-bold">Struk</span>
         </h1>
       </div>
 

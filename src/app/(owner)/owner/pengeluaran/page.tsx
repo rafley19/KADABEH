@@ -145,7 +145,7 @@ export default function OwnerExpensesPage() {
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
             Catatan{' '}
-            <span className="font-serif italic font-normal">Pengeluaran</span>
+            <span className="font-bold">Pengeluaran</span>
           </h1>
         </div>
         <div className="flex items-center gap-3">

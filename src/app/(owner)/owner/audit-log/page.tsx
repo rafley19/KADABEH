@@ -70,7 +70,7 @@ export default function OwnerAuditLogPage() {
         </p>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
           Audit{' '}
-          <span className="font-serif italic font-normal">Log</span>
+          <span className="font-bold">Log</span>
         </h1>
       </div>
 

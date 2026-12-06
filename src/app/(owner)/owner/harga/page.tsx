@@ -124,7 +124,7 @@ export default function OwnerPricesPage() {
         </p>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
           Harga{' '}
-          <span className="font-serif italic font-normal">Produk</span>
+          <span className="font-bold">Produk</span>
         </h1>
         <p className="text-sm text-[#6B6B68] mt-1">
           Ubah harga jual harian (ayam/telur fluktuatif) kapan saja. Setiap

@@ -143,7 +143,7 @@ export default function CashierCalculatorPage() {
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-[#111111] mt-1">
             Kalkulator{' '}
-            <span className="font-serif italic font-normal">Presisi</span>
+            <span className="font-bold">Presisi</span>
           </h1>
         </div>
 
