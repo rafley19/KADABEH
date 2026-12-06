@@ -127,7 +127,9 @@ export default function OwnerBranchesPage() {
     setEditAllowNeg(b.allowNegativeStock);
     setEditAddress(b.address);
     setEditAssignedEmpIds(
-      allEmployees.filter((e) => e.branchId === b.id).map((e) => e.id)
+      allEmployees
+        .filter((e) => e.branchId === b.id && e.isActive)
+        .map((e) => e.id)
     );
     setErrorMsg(null);
   };
@@ -339,30 +341,33 @@ export default function OwnerBranchesPage() {
                   </div>
                 </div>
 
-                {/* Integrated Employee List for this Branch */}
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-medium text-[#6B6B68] flex items-center gap-1.5">
-                    <Users className="h-3.5 w-3.5" />
-                    Karyawan / PIC Cabang ({b.employees?.length ?? 0})
-                  </p>
-                  {b.employees && b.employees.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {b.employees.map((emp) => (
-                        <Badge
-                          key={emp.id}
-                          variant={emp.isActive ? 'secondary' : 'danger'}
-                        >
-                          {emp.displayName}
-                          {!emp.isActive ? ' (Nonaktif)' : ''}
-                        </Badge>
-                      ))}
+                {/* Integrated Active Employee List for this Branch */}
+                {(() => {
+                  const activeEmps = (b.employees ?? []).filter(
+                    (emp) => emp.isActive
+                  );
+                  return (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium text-[#6B6B68] flex items-center gap-1.5">
+                        <Users className="h-3.5 w-3.5" />
+                        Karyawan / PIC Aktif Cabang ({activeEmps.length})
+                      </p>
+                      {activeEmps.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeEmps.map((emp) => (
+                            <Badge key={emp.id} variant="secondary">
+                              {emp.displayName}
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#9A9A95]">
+                          Belum ada karyawan aktif ditugaskan di cabang ini.
+                        </p>
+                      )}
                     </div>
-                  ) : (
-                    <p className="text-xs text-[#9A9A95]">
-                      Belum ada karyawan ditugaskan di cabang ini.
-                    </p>
-                  )}
-                </div>
+                  );
+                })()}
 
                 <div className="flex flex-wrap gap-2">
                   <Button

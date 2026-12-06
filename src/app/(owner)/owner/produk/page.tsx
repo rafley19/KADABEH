@@ -159,7 +159,8 @@ export default function OwnerProductsPage() {
     setExtraUnitsList(
       extraOpts.map((opt) => ({
         unitId: opt.unitId,
-        toBaseMultiplier: formatQty(opt.toBaseMultiplier),
+        toBaseMultiplier:
+          opt.unitCode === 'butir' ? '1' : formatQty(opt.toBaseMultiplier),
         salePriceIdr:
           Number(opt.salePriceIdr) > 0 ? formatWholeMoney(opt.salePriceIdr) : '',
       }))
@@ -204,14 +205,18 @@ export default function OwnerProductsPage() {
       return;
     }
 
+    const butirUnitId = meta.units.find((u) => u.code === 'butir')?.id ?? '';
     const preparedExtraUnits: Array<{
       unitId: string;
       toBaseMultiplier: string;
       salePriceIdr?: string;
     }> = [];
     for (const row of extraUnitsList) {
-      if (!row.unitId || row.unitId === baseUnitId) continue;
-      const multStr = row.toBaseMultiplier.replace(',', '.').trim();
+      if (!row.unitId) continue;
+      const isButirRow = Boolean(butirUnitId && row.unitId === butirUnitId);
+      if (row.unitId === baseUnitId && !isButirRow) continue;
+
+      const multStr = isButirRow ? '1' : row.toBaseMultiplier.replace(',', '.').trim();
       const multNum = Number(multStr);
       if (!multStr || !Number.isFinite(multNum) || multNum <= 0) {
         setFormError(
@@ -593,8 +598,9 @@ export default function OwnerProductsPage() {
                           key={rule.unitId}
                           className="rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-2.5 py-0.5 text-[11px] font-medium text-[#111111] tabular-nums"
                         >
-                          1 {rule.unitCode} = {formatQty(rule.toBaseMultiplier)}{' '}
-                          {prod.baseUnitCode}
+                          {rule.unitCode === 'butir'
+                            ? '1 butir = 1 butir'
+                            : `1 ${rule.unitCode} = ${formatQty(rule.toBaseMultiplier)} ${prod.baseUnitCode}`}
                         </span>
                       ))}
                     </div>
@@ -938,11 +944,12 @@ export default function OwnerProductsPage() {
                       const nextUnit = meta.units.find(
                         (u) => !usedIds.has(u.id)
                       );
+                      const isButir = nextUnit?.code === 'butir';
                       setExtraUnitsList((prev) => [
                         ...prev,
                         {
                           unitId: nextUnit?.id ?? '',
-                          toBaseMultiplier: '',
+                          toBaseMultiplier: isButir ? '1' : '',
                           salePriceIdr: '',
                         },
                       ]);
@@ -962,9 +969,14 @@ export default function OwnerProductsPage() {
                 ) : (
                   <div className="space-y-2">
                     {extraUnitsList.map((row, idx) => {
+                      const selectedUnit = meta.units.find(
+                        (u) => u.id === row.unitId
+                      );
+                      const isButir = selectedUnit?.code === 'butir';
                       const baseCode =
                         meta.units.find((u) => u.id === baseUnitId)?.code ??
                         'dasar';
+                      const targetUnitLabel = isButir ? 'butir' : baseCode;
                       return (
                         <div
                           key={idx}
@@ -978,9 +990,24 @@ export default function OwnerProductsPage() {
                               value={row.unitId}
                               onChange={(e) => {
                                 const val = e.target.value;
+                                const picked = meta.units.find(
+                                  (u) => u.id === val
+                                );
                                 setExtraUnitsList((prev) =>
                                   prev.map((item, i) =>
-                                    i === idx ? { ...item, unitId: val } : item
+                                    i === idx
+                                      ? {
+                                          ...item,
+                                          unitId: val,
+                                          toBaseMultiplier:
+                                            picked?.code === 'butir'
+                                              ? '1'
+                                              : item.toBaseMultiplier === '1' &&
+                                                  isButir
+                                                ? ''
+                                                : item.toBaseMultiplier,
+                                        }
+                                      : item
                                   )
                                 );
                               }}
@@ -989,7 +1016,9 @@ export default function OwnerProductsPage() {
                             >
                               <option value="">Pilih satuan</option>
                               {meta.units
-                                .filter((u) => u.id !== baseUnitId)
+                                .filter(
+                                  (u) => u.id !== baseUnitId || u.code === 'butir'
+                                )
                                 .map((u) => (
                                   <option key={u.id} value={u.id}>
                                     {u.name} ({u.code})
@@ -1001,8 +1030,9 @@ export default function OwnerProductsPage() {
                             </span>
                             <Input
                               inputMode="decimal"
-                              value={row.toBaseMultiplier}
+                              value={isButir ? '1' : row.toBaseMultiplier}
                               onChange={(e) => {
+                                if (isButir) return;
                                 const val = e.target.value;
                                 setExtraUnitsList((prev) =>
                                   prev.map((item, i) =>
@@ -1012,12 +1042,17 @@ export default function OwnerProductsPage() {
                                   )
                                 );
                               }}
+                              readOnly={isButir}
                               placeholder="14"
-                              className="h-9 w-24 text-xs tabular-nums bg-[#FAFAF9]"
-                              disabled={submitting}
+                              className={`h-9 w-24 text-xs tabular-nums ${
+                                isButir
+                                  ? 'bg-[#F5F5F4] text-[#6B6B68] cursor-not-allowed'
+                                  : 'bg-[#FAFAF9]'
+                              }`}
+                              disabled={submitting || isButir}
                             />
                             <span className="text-xs font-medium text-[#111111]">
-                              {baseCode}
+                              {targetUnitLabel}
                             </span>
                             <button
                               type="button"
@@ -1048,8 +1083,7 @@ export default function OwnerProductsPage() {
                                 );
                               }}
                               placeholder={`Harga jual per 1 ${
-                                meta.units.find((u) => u.id === row.unitId)
-                                  ?.code ?? 'satuan'
+                                selectedUnit?.code ?? 'satuan'
                               } (opsional, kosong = otomatis)`}
                               className="h-9 text-xs tabular-nums bg-[#FAFAF9]"
                               disabled={submitting}

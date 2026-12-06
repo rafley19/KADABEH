@@ -300,19 +300,17 @@ export default function OwnerEmployeesPage() {
                     >
                       {emp.isActive ? 'Nonaktifkan' : 'Aktifkan'}
                     </Button>
-                    {emp.userRole !== 'owner' && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setDeleteTarget(emp)}
-                        className="px-2.5 border-[#FEE2E2] text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
-                        title="Hapus karyawan"
-                        aria-label={`Hapus ${emp.displayName}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDeleteTarget(emp)}
+                      className="px-2.5 border-[#FEE2E2] text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                      title="Hapus karyawan"
+                      aria-label={`Hapus ${emp.displayName}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </div>
               ))}
