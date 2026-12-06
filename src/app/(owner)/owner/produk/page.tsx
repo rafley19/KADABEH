@@ -40,6 +40,16 @@ function formatWholeMoney(val: string | number): string {
   return String(Math.round(n));
 }
 
+function formatItemsPerKg(toBaseMultiplier: string): string {
+  const m = Number(toBaseMultiplier);
+  if (!Number.isFinite(m) || m <= 0) return '';
+  const inv = 1 / m;
+  if (Math.abs(inv - Math.round(inv)) < 0.02) {
+    return String(Math.round(inv));
+  }
+  return Number(inv.toFixed(2)).toString();
+}
+
 export default function OwnerProductsPage() {
   const [products, setProducts] = React.useState<OwnerProductView[]>([]);
   const [meta, setMeta] = React.useState<CatalogMeta>({
@@ -160,7 +170,11 @@ export default function OwnerProductsPage() {
       extraOpts.map((opt) => ({
         unitId: opt.unitId,
         toBaseMultiplier:
-          opt.unitCode === 'butir' ? '1' : formatQty(opt.toBaseMultiplier),
+          prod.baseUnitCode === 'kg' && opt.unitCode === 'butir'
+            ? formatItemsPerKg(opt.toBaseMultiplier)
+            : opt.unitCode === 'butir'
+              ? '1'
+              : formatQty(opt.toBaseMultiplier),
         salePriceIdr:
           Number(opt.salePriceIdr) > 0 ? formatWholeMoney(opt.salePriceIdr) : '',
       }))
@@ -206,6 +220,8 @@ export default function OwnerProductsPage() {
     }
 
     const butirUnitId = meta.units.find((u) => u.code === 'butir')?.id ?? '';
+    const selectedBaseCode =
+      meta.units.find((u) => u.id === baseUnitId)?.code ?? '';
     const preparedExtraUnits: Array<{
       unitId: string;
       toBaseMultiplier: string;
@@ -216,14 +232,28 @@ export default function OwnerProductsPage() {
       const isButirRow = Boolean(butirUnitId && row.unitId === butirUnitId);
       if (row.unitId === baseUnitId && !isButirRow) continue;
 
-      const multStr = isButirRow ? '1' : row.toBaseMultiplier.replace(',', '.').trim();
-      const multNum = Number(multStr);
-      if (!multStr || !Number.isFinite(multNum) || multNum <= 0) {
+      const isButirOnKg = selectedBaseCode === 'kg' && isButirRow;
+      let multStr = row.toBaseMultiplier.replace(',', '.').trim();
+      const rawNum = Number(multStr);
+      if (!multStr || !Number.isFinite(rawNum) || rawNum <= 0) {
         setFormError(
-          'Isi konversi pada aturan satuan tambahan harus berupa angka lebih dari 0.'
+          isButirOnKg
+            ? 'Masukkan jumlah butir per 1 kg (contoh: 14).'
+            : 'Isi konversi pada aturan satuan tambahan harus berupa angka lebih dari 0.'
         );
         return;
       }
+
+      if (isButirOnKg) {
+        multStr = (1 / rawNum).toFixed(6);
+        if (Number(multStr) <= 0) {
+          setFormError('Jumlah butir per 1 kg terlalu besar atau tidak valid.');
+          return;
+        }
+      } else if (isButirRow && selectedBaseCode === 'butir') {
+        multStr = '1';
+      }
+
       const cleanExtraPrice = row.salePriceIdr.replace(/[^\d]/g, '');
       preparedExtraUnits.push({
         unitId: row.unitId,
@@ -598,9 +628,12 @@ export default function OwnerProductsPage() {
                           key={rule.unitId}
                           className="rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-2.5 py-0.5 text-[11px] font-medium text-[#111111] tabular-nums"
                         >
-                          {rule.unitCode === 'butir'
-                            ? '1 butir = 1 butir'
-                            : `1 ${rule.unitCode} = ${formatQty(rule.toBaseMultiplier)} ${prod.baseUnitCode}`}
+                          {prod.baseUnitCode === 'kg' &&
+                          rule.unitCode === 'butir'
+                            ? `1 kg = ${formatItemsPerKg(rule.toBaseMultiplier)} butir`
+                            : rule.unitCode === 'butir'
+                              ? '1 butir = 1 butir'
+                              : `1 ${rule.unitCode} = ${formatQty(rule.toBaseMultiplier)} ${prod.baseUnitCode}`}
                         </span>
                       ))}
                     </div>
@@ -920,15 +953,13 @@ export default function OwnerProductsPage() {
                     <p className="text-xs font-semibold text-[#111111]">
                       Aturan Konversi Satuan Produk (Opsional)
                     </p>
-                    <p className="text-[11px] text-[#6B6B68] mt-0.5">
-                      Contoh Telur (satuan dasar{' '}
-                      <strong>
-                        {meta.units.find((u) => u.id === baseUnitId)?.code ??
-                          'butir'}
-                      </strong>
-                      ): atur <strong>1 kg = 14 butir</strong> atau{' '}
-                      <strong>1 tray = 30 butir</strong>. Saat customer beli 1
-                      kg, stok otomatis berkurang 14 butir.
+                      <p className="text-[11px] text-[#6B6B68] mt-0.5">
+                      {meta.units.find((u) => u.id === baseUnitId)?.code === 'kg'
+                        ? 'Contoh Telur (satuan dasar kg): pilih Butir lalu isi 1 kg = 14 butir dan harga per 1 butir. Saat beli butir, sisa stok kg & laba otomatis terhitung.'
+                        : `Contoh Telur (satuan dasar ${
+                            meta.units.find((u) => u.id === baseUnitId)?.code ??
+                            'butir'
+                          }): atur 1 kg = 14 butir atau 1 tray = 30 butir.`}
                     </p>
                   </div>
                   <Button
@@ -944,12 +975,15 @@ export default function OwnerProductsPage() {
                       const nextUnit = meta.units.find(
                         (u) => !usedIds.has(u.id)
                       );
-                      const isButir = nextUnit?.code === 'butir';
+                      const baseCode =
+                        meta.units.find((u) => u.id === baseUnitId)?.code ?? '';
+                      const lockOneToOne =
+                        nextUnit?.code === 'butir' && baseCode !== 'kg';
                       setExtraUnitsList((prev) => [
                         ...prev,
                         {
                           unitId: nextUnit?.id ?? '',
-                          toBaseMultiplier: isButir ? '1' : '',
+                          toBaseMultiplier: lockOneToOne ? '1' : '',
                           salePriceIdr: '',
                         },
                       ]);
@@ -976,6 +1010,9 @@ export default function OwnerProductsPage() {
                       const baseCode =
                         meta.units.find((u) => u.id === baseUnitId)?.code ??
                         'dasar';
+                      const isButirOnKg = baseCode === 'kg' && isButir;
+                      const isLockedSameUnit =
+                        isButir && baseCode === 'butir';
                       const targetUnitLabel = isButir ? 'butir' : baseCode;
                       return (
                         <div
@@ -983,9 +1020,11 @@ export default function OwnerProductsPage() {
                           className="rounded-xl border border-[#EAEAE8] bg-white p-2.5 space-y-2"
                         >
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-semibold text-[#111111]">
-                              1
-                            </span>
+                            {!isButirOnKg && (
+                              <span className="text-xs font-semibold text-[#111111]">
+                                1
+                              </span>
+                            )}
                             <select
                               value={row.unitId}
                               onChange={(e) => {
@@ -993,19 +1032,20 @@ export default function OwnerProductsPage() {
                                 const picked = meta.units.find(
                                   (u) => u.id === val
                                 );
+                                const nextLockOne =
+                                  picked?.code === 'butir' &&
+                                  baseCode === 'butir';
                                 setExtraUnitsList((prev) =>
                                   prev.map((item, i) =>
                                     i === idx
                                       ? {
                                           ...item,
                                           unitId: val,
-                                          toBaseMultiplier:
-                                            picked?.code === 'butir'
-                                              ? '1'
-                                              : item.toBaseMultiplier === '1' &&
-                                                  isButir
-                                                ? ''
-                                                : item.toBaseMultiplier,
+                                          toBaseMultiplier: nextLockOne
+                                            ? '1'
+                                            : isLockedSameUnit
+                                              ? ''
+                                              : item.toBaseMultiplier,
                                         }
                                       : item
                                   )
@@ -1025,14 +1065,21 @@ export default function OwnerProductsPage() {
                                   </option>
                                 ))}
                             </select>
+                            {isButirOnKg && (
+                              <span className="text-xs font-semibold text-[#111111] whitespace-nowrap">
+                                1 kg
+                              </span>
+                            )}
                             <span className="text-xs font-semibold text-[#6B6B68]">
                               =
                             </span>
                             <Input
                               inputMode="decimal"
-                              value={isButir ? '1' : row.toBaseMultiplier}
+                              value={
+                                isLockedSameUnit ? '1' : row.toBaseMultiplier
+                              }
                               onChange={(e) => {
-                                if (isButir) return;
+                                if (isLockedSameUnit) return;
                                 const val = e.target.value;
                                 setExtraUnitsList((prev) =>
                                   prev.map((item, i) =>
@@ -1042,14 +1089,14 @@ export default function OwnerProductsPage() {
                                   )
                                 );
                               }}
-                              readOnly={isButir}
+                              readOnly={isLockedSameUnit}
                               placeholder="14"
                               className={`h-9 w-24 text-xs tabular-nums ${
-                                isButir
+                                isLockedSameUnit
                                   ? 'bg-[#F5F5F4] text-[#6B6B68] cursor-not-allowed'
                                   : 'bg-[#FAFAF9]'
                               }`}
-                              disabled={submitting || isButir}
+                              disabled={submitting || isLockedSameUnit}
                             />
                             <span className="text-xs font-medium text-[#111111]">
                               {targetUnitLabel}
