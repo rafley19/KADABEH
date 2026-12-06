@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import {
   accessPins,
   branches,
@@ -189,6 +189,42 @@ async function seedDefaultsIfEmpty(): Promise<void> {
           .update(employeeProfiles)
           .set({ displayName: `${envOwnerName} (Owner)`, updatedAt: new Date() })
           .where(eq(employeeProfiles.userId, ownerUser.id));
+      }
+    }
+  }
+
+  // Archive redundant/inactive factory-default "Pemilik Toko (Owner)" PIC entry safely
+  const factoryOwnerPics = await db
+    .select({
+      id: employeeProfiles.id,
+      userId: employeeProfiles.userId,
+      isActive: employeeProfiles.isActive,
+    })
+    .from(employeeProfiles)
+    .where(
+      and(
+        eq(employeeProfiles.displayName, 'Pemilik Toko (Owner)'),
+        isNull(employeeProfiles.archivedAt)
+      )
+    );
+
+  if (factoryOwnerPics.length > 0) {
+    const activeNamedOwnerExists = existingOwners.some(
+      (u) => u.isActive && u.fullName !== 'Pemilik Toko'
+    );
+    const shouldArchiveFactoryPic =
+      activeNamedOwnerExists || Boolean(envOwnerName && envOwnerName !== 'Pemilik Toko');
+
+    for (const pic of factoryOwnerPics) {
+      if (!pic.isActive || shouldArchiveFactoryPic) {
+        await db
+          .update(employeeProfiles)
+          .set({
+            isActive: false,
+            archivedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(employeeProfiles.id, pic.id));
       }
     }
   }

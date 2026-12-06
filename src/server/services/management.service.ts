@@ -163,9 +163,13 @@ export async function updateEmployeePic(input: {
   await ensureDatabaseBootstrapped();
   const db = getDb();
 
-  const [emp] = await db
-    .select()
+  const [empRow] = await db
+    .select({
+      profile: employeeProfiles,
+      userRole: users.role,
+    })
     .from(employeeProfiles)
+    .innerJoin(users, eq(employeeProfiles.userId, users.id))
     .where(
       and(
         eq(employeeProfiles.id, input.employeeProfileId),
@@ -173,7 +177,9 @@ export async function updateEmployeePic(input: {
       )
     )
     .limit(1);
-  if (!emp) throw new NotFoundError('Data karyawan tidak ditemukan.');
+  if (!empRow) throw new NotFoundError('Data karyawan tidak ditemukan.');
+  const emp = empRow.profile;
+  const isOwnerUser = empRow.userRole === 'owner';
 
   const nextName =
     input.displayName !== undefined ? input.displayName.trim() : emp.displayName;
@@ -214,10 +220,12 @@ export async function updateEmployeePic(input: {
       .where(eq(employeeProfiles.id, emp.id))
       .returning();
 
-    await tx
-      .update(users)
-      .set({ fullName: nextName, isActive: nextActive, updatedAt: now })
-      .where(eq(users.id, emp.userId));
+    if (!isOwnerUser) {
+      await tx
+        .update(users)
+        .set({ fullName: nextName, isActive: nextActive, updatedAt: now })
+        .where(eq(users.id, emp.userId));
+    }
 
     if (nextBranchId !== emp.branchId) {
       await tx
@@ -304,8 +312,17 @@ export async function deleteEmployeePic(input: {
     .limit(1);
 
   if (!emp) throw new NotFoundError('Data karyawan tidak ditemukan.');
+
+  // Never lock out the Owner login account when removing a redundant Owner PIC profile
+  let keepLoginAccount = false;
   if (emp.userRole === 'owner') {
-    throw new ValidationError('Akun Owner utama tidak dapat dihapus.');
+    const activeOwners = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.role, 'owner'), eq(users.isActive, true)));
+    if (activeOwners.length <= 1 || emp.userId === input.actorUserId) {
+      keepLoginAccount = true;
+    }
   }
 
   const [ordRef, csRef, csmRef, ccRef] = await Promise.all([
@@ -365,29 +382,33 @@ export async function deleteEmployeePic(input: {
     }
 
     if (hasHistory) {
-      // Soft-delete / archive so all historical orders, receipts & reports keep displaying the employee's name
+      // Soft-delete / archive so all historical orders, receipts & reports keep displaying the name
       await tx
         .update(employeeProfiles)
         .set({ isActive: false, archivedAt: now, updatedAt: now })
         .where(eq(employeeProfiles.id, emp.id));
 
-      await tx
-        .update(users)
-        .set({ isActive: false, updatedAt: now })
-        .where(eq(users.id, emp.userId));
+      if (!keepLoginAccount) {
+        await tx
+          .update(users)
+          .set({ isActive: false, updatedAt: now })
+          .where(eq(users.id, emp.userId));
 
-      await tx
-        .update(userBranchAssignments)
-        .set({ isActive: false, isPrimary: false })
-        .where(eq(userBranchAssignments.userId, emp.userId));
+        await tx
+          .update(userBranchAssignments)
+          .set({ isActive: false, isPrimary: false })
+          .where(eq(userBranchAssignments.userId, emp.userId));
+      }
     } else {
       await tx
         .delete(employeeProfiles)
         .where(eq(employeeProfiles.id, emp.id));
-      await tx
-        .delete(userBranchAssignments)
-        .where(eq(userBranchAssignments.userId, emp.userId));
-      await tx.delete(users).where(eq(users.id, emp.userId));
+      if (!keepLoginAccount) {
+        await tx
+          .delete(userBranchAssignments)
+          .where(eq(userBranchAssignments.userId, emp.userId));
+        await tx.delete(users).where(eq(users.id, emp.userId));
+      }
     }
 
     await logAudit(
@@ -629,53 +650,130 @@ export async function updateBranchConfig(input: {
       .where(eq(branches.id, b.id))
       .returning();
 
-    // Sync assigned employees selected from Branch Management modal
-    if (
-      Array.isArray(input.assignedEmployeeIds) &&
-      input.assignedEmployeeIds.length > 0
-    ) {
-      const selectedEmps = await tx
+    // Sync assigned employees selected from Branch Management modal (handles both checked & unchecked)
+    if (Array.isArray(input.assignedEmployeeIds)) {
+      const checkedSet = new Set(input.assignedEmployeeIds);
+
+      // 1. Deactivate PICs currently assigned to this branch who were UNCHECKED
+      const currentBranchEmps = await tx
         .select({
           id: employeeProfiles.id,
           userId: employeeProfiles.userId,
-          branchId: employeeProfiles.branchId,
           isActive: employeeProfiles.isActive,
+          userRole: users.role,
         })
         .from(employeeProfiles)
+        .innerJoin(users, eq(employeeProfiles.userId, users.id))
         .where(
           and(
-            inArray(employeeProfiles.id, input.assignedEmployeeIds),
+            eq(employeeProfiles.branchId, b.id),
             isNull(employeeProfiles.archivedAt)
           )
         );
 
-      for (const emp of selectedEmps) {
-        if (emp.branchId === b.id) continue;
-        await tx
-          .update(employeeProfiles)
-          .set({ branchId: b.id, updatedAt: now })
-          .where(eq(employeeProfiles.id, emp.id));
+      for (const cur of currentBranchEmps) {
+        if (!checkedSet.has(cur.id)) {
+          if (cur.isActive) {
+            await tx
+              .update(employeeProfiles)
+              .set({ isActive: false, updatedAt: now })
+              .where(eq(employeeProfiles.id, cur.id));
+          }
+          await tx
+            .update(userBranchAssignments)
+            .set({ isActive: false })
+            .where(
+              and(
+                eq(userBranchAssignments.userId, cur.userId),
+                eq(userBranchAssignments.branchId, b.id)
+              )
+            );
+          if (cur.userRole !== 'owner') {
+            await tx
+              .update(users)
+              .set({ isActive: false, updatedAt: now })
+              .where(eq(users.id, cur.userId));
+          }
 
-        await tx
-          .update(userBranchAssignments)
-          .set({ isPrimary: false, isActive: false })
-          .where(eq(userBranchAssignments.userId, emp.userId));
+          const openSess = await tx
+            .select({ id: cashierSessions.id })
+            .from(cashierSessions)
+            .where(
+              and(
+                eq(cashierSessions.currentPicEmployeeId, cur.id),
+                eq(cashierSessions.status, 'open')
+              )
+            );
+          if (openSess.length > 0) {
+            await tx
+              .update(authSessions)
+              .set({ revokedAt: now })
+              .where(
+                and(
+                  inArray(
+                    authSessions.cashierSessionId,
+                    openSess.map((s) => s.id)
+                  ),
+                  isNull(authSessions.revokedAt)
+                )
+              );
+          }
+        }
+      }
 
-        await tx
-          .insert(userBranchAssignments)
-          .values({
-            userId: emp.userId,
-            branchId: b.id,
-            isPrimary: true,
-            isActive: emp.isActive,
+      // 2. Activate / assign CHECKED employees to this branch
+      if (input.assignedEmployeeIds.length > 0) {
+        const selectedEmps = await tx
+          .select({
+            id: employeeProfiles.id,
+            userId: employeeProfiles.userId,
+            branchId: employeeProfiles.branchId,
+            isActive: employeeProfiles.isActive,
           })
-          .onConflictDoUpdate({
-            target: [
-              userBranchAssignments.userId,
-              userBranchAssignments.branchId,
-            ],
-            set: { isPrimary: true, isActive: emp.isActive },
-          });
+          .from(employeeProfiles)
+          .where(
+            and(
+              inArray(employeeProfiles.id, input.assignedEmployeeIds),
+              isNull(employeeProfiles.archivedAt)
+            )
+          );
+
+        for (const emp of selectedEmps) {
+          if (emp.branchId !== b.id || !emp.isActive) {
+            await tx
+              .update(employeeProfiles)
+              .set({ branchId: b.id, isActive: true, updatedAt: now })
+              .where(eq(employeeProfiles.id, emp.id));
+          }
+
+          await tx
+            .update(users)
+            .set({ isActive: true, updatedAt: now })
+            .where(eq(users.id, emp.userId));
+
+          if (emp.branchId !== b.id) {
+            await tx
+              .update(userBranchAssignments)
+              .set({ isPrimary: false, isActive: false })
+              .where(eq(userBranchAssignments.userId, emp.userId));
+          }
+
+          await tx
+            .insert(userBranchAssignments)
+            .values({
+              userId: emp.userId,
+              branchId: b.id,
+              isPrimary: true,
+              isActive: true,
+            })
+            .onConflictDoUpdate({
+              target: [
+                userBranchAssignments.userId,
+                userBranchAssignments.branchId,
+              ],
+              set: { isPrimary: true, isActive: true },
+            });
+        }
       }
     }
 

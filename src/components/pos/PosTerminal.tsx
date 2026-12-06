@@ -491,7 +491,9 @@ export function PosTerminal({
                         </p>
                         <p className="text-[11px] text-[#8A8A85] line-clamp-1 tabular-nums">
                           {isConvertedUnit
-                            ? `1 ${activeOpt.unitCode} = ${formatQty(activeOpt.toBaseMultiplier)} ${prod.baseUnitCode}`
+                            ? activeOpt.unitCode === 'butir'
+                              ? '1 butir = 1 butir'
+                              : `1 ${activeOpt.unitCode} = ${formatQty(activeOpt.toBaseMultiplier)} ${prod.baseUnitCode}`
                             : prod.description || prod.categoryName}
                         </p>
                       </div>

@@ -471,11 +471,50 @@ export async function createProductWithInitialSetup(input: CreateProductInput) {
       createdBy: input.actorUserId,
     });
 
-    // Optional extra units (e.g. gram -> 0.001 kg, tray -> 30 butir)
+    // Optional extra units (e.g. gram -> 0.001 kg, tray -> 30 butir, butir -> 1 butir)
     if (input.extraUnits && input.extraUnits.length > 0) {
+      const unitRows = await tx
+        .select({ id: productUnits.id, code: productUnits.code })
+        .from(productUnits);
+      const unitCodeById = new Map(unitRows.map((u) => [u.id, u.code]));
+
       for (const extra of input.extraUnits) {
-        if (extra.unitId === input.baseUnitId) continue;
-        const mult = new Decimal(extra.toBaseMultiplier || 0);
+        if (!extra.unitId) continue;
+        const unitCode = unitCodeById.get(extra.unitId);
+
+        if (extra.unitId === input.baseUnitId) {
+          if (
+            unitCode === 'butir' &&
+            extra.salePriceIdr !== undefined &&
+            extra.salePriceIdr.trim() !== '' &&
+            new Decimal(extra.salePriceIdr).gte(0)
+          ) {
+            await tx
+              .update(productPrices)
+              .set({ isActive: false, effectiveUntil: new Date() })
+              .where(
+                and(
+                  eq(productPrices.productId, prod.id),
+                  eq(productPrices.unitId, extra.unitId),
+                  eq(productPrices.isActive, true)
+                )
+              );
+            await tx.insert(productPrices).values({
+              productId: prod.id,
+              unitId: extra.unitId,
+              branchId: null,
+              salePriceIdr: new Decimal(extra.salePriceIdr).toFixed(2),
+              isActive: true,
+              createdBy: input.actorUserId,
+            });
+          }
+          continue;
+        }
+
+        const mult =
+          unitCode === 'butir'
+            ? new Decimal(1)
+            : new Decimal(extra.toBaseMultiplier || 0);
         if (mult.lte(0)) {
           throw new ValidationError('Nilai konversi satuan harus lebih dari 0.');
         }
@@ -717,6 +756,11 @@ export async function updateProduct(input: {
 
     // Update extra unit conversions & prices if submitted
     if (input.extraUnits !== undefined) {
+      const unitRows = await tx
+        .select({ id: productUnits.id, code: productUnits.code })
+        .from(productUnits);
+      const unitCodeById = new Map(unitRows.map((u) => [u.id, u.code]));
+
       await tx
         .delete(productUnitConversions)
         .where(
@@ -727,8 +771,44 @@ export async function updateProduct(input: {
         );
 
       for (const extra of input.extraUnits) {
-        if (!extra.unitId || extra.unitId === nextBaseUnitId) continue;
-        const mult = new Decimal(extra.toBaseMultiplier || 0);
+        if (!extra.unitId) continue;
+        const unitCode = unitCodeById.get(extra.unitId);
+
+        if (extra.unitId === nextBaseUnitId) {
+          if (
+            unitCode === 'butir' &&
+            extra.salePriceIdr !== undefined &&
+            extra.salePriceIdr.trim() !== '' &&
+            new Decimal(extra.salePriceIdr).gte(0)
+          ) {
+            const extraPrice = new Decimal(extra.salePriceIdr);
+            await tx
+              .update(productPrices)
+              .set({ isActive: false, effectiveUntil: now })
+              .where(
+                and(
+                  eq(productPrices.productId, existing.id),
+                  eq(productPrices.unitId, extra.unitId),
+                  eq(productPrices.isActive, true)
+                )
+              );
+            await tx.insert(productPrices).values({
+              productId: existing.id,
+              unitId: extra.unitId,
+              branchId: null,
+              salePriceIdr: extraPrice.toFixed(2),
+              isActive: true,
+              effectiveFrom: now,
+              createdBy: input.actorUserId,
+            });
+          }
+          continue;
+        }
+
+        const mult =
+          unitCode === 'butir'
+            ? new Decimal(1)
+            : new Decimal(extra.toBaseMultiplier || 0);
         if (mult.lte(0)) {
           throw new ValidationError('Nilai konversi satuan tambahan harus lebih dari 0.');
         }
