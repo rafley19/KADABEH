@@ -12,7 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah, formatWibDateTime } from '@/lib/money';
+import {
+  formatRupiah,
+  formatThousandsId,
+  formatWibDateTime,
+  parseThousandsDigits,
+} from '@/lib/money';
 import type { StockAdjustmentMode } from '@/server/services/inventory.service';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -440,9 +445,9 @@ export default function OwnerStockPage() {
                 </label>
                 <Input
                   inputMode="numeric"
-                  value={newWac}
+                  value={formatThousandsId(newWac)}
                   onChange={(e) =>
-                    setNewWac(e.target.value.replace(/[^\d]/g, ''))
+                    setNewWac(parseThousandsDigits(e.target.value))
                   }
                   placeholder={`Kosongkan untuk tetap ${formatRupiah(
                     target.wacCostPerBaseUnitIdr

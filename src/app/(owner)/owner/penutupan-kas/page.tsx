@@ -8,7 +8,12 @@ import {
   Loader2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah, formatWibDateTime } from '@/lib/money';
+import {
+  formatRupiah,
+  formatThousandsId,
+  formatWibDateTime,
+  parseThousandsDigits,
+} from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -196,9 +201,9 @@ export default function OwnerCashClosingPage() {
                   </label>
                   <Input
                     inputMode="numeric"
-                    value={actualCash}
+                    value={formatThousandsId(actualCash)}
                     onChange={(e) =>
-                      setActualCash(e.target.value.replace(/[^\d]/g, ''))
+                      setActualCash(parseThousandsDigits(e.target.value))
                     }
                     className="text-lg font-bold tabular-nums"
                     required

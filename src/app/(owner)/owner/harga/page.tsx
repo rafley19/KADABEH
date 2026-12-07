@@ -3,7 +3,12 @@
 import * as React from 'react';
 import { AlertCircle, Check, History, Loader2, Pencil, Search, X } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah, formatWibDateTime } from '@/lib/money';
+import {
+  formatRupiah,
+  formatThousandsId,
+  formatWibDateTime,
+  parseThousandsDigits,
+} from '@/lib/money';
 import type { OwnerProductView } from '@/server/services/catalog.service';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -328,9 +333,9 @@ export default function OwnerPricesPage() {
                 </label>
                 <Input
                   inputMode="numeric"
-                  value={newPrice}
+                  value={formatThousandsId(newPrice)}
                   onChange={(e) =>
-                    setNewPrice(e.target.value.replace(/[^\d]/g, ''))
+                    setNewPrice(parseThousandsDigits(e.target.value))
                   }
                   className="text-lg font-bold tabular-nums"
                   required

@@ -11,7 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiUploadImage, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah, formatWibDateTime } from '@/lib/money';
+import {
+  formatRupiah,
+  formatThousandsId,
+  formatWibDateTime,
+  parseThousandsDigits,
+} from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -259,11 +264,11 @@ export default function OwnerExpensesPage() {
                   </label>
                   <Input
                     inputMode="numeric"
-                    value={amountIdr}
+                    value={formatThousandsId(amountIdr)}
                     onChange={(e) =>
-                      setAmountIdr(e.target.value.replace(/[^\d]/g, ''))
+                      setAmountIdr(parseThousandsDigits(e.target.value))
                     }
-                    placeholder="50000"
+                    placeholder="50.000"
                     className="tabular-nums"
                     required
                     disabled={saving}

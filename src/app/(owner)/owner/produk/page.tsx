@@ -15,7 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiUploadImage, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah } from '@/lib/money';
+import {
+  formatRupiah,
+  formatThousandsId,
+  parseThousandsDigits,
+} from '@/lib/money';
 import type { OwnerProductView } from '@/server/services/catalog.service';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -869,11 +873,11 @@ export default function OwnerProductsPage() {
                   </label>
                   <Input
                     inputMode="numeric"
-                    value={salePriceIdr}
+                    value={formatThousandsId(salePriceIdr)}
                     onChange={(e) =>
-                      setSalePriceIdr(e.target.value.replace(/[^\d]/g, ''))
+                      setSalePriceIdr(parseThousandsDigits(e.target.value))
                     }
-                    placeholder="38000"
+                    placeholder="38.000"
                     className="tabular-nums"
                     required
                     disabled={submitting}
@@ -886,11 +890,11 @@ export default function OwnerProductsPage() {
                   </label>
                   <Input
                     inputMode="numeric"
-                    value={initialCostWacIdr}
+                    value={formatThousandsId(initialCostWacIdr)}
                     onChange={(e) =>
-                      setInitialCostWacIdr(e.target.value.replace(/[^\d]/g, ''))
+                      setInitialCostWacIdr(parseThousandsDigits(e.target.value))
                     }
-                    placeholder="32000"
+                    placeholder="32.000"
                     className="tabular-nums"
                     disabled={submitting}
                   />
@@ -1118,9 +1122,9 @@ export default function OwnerProductsPage() {
                           <div>
                             <Input
                               inputMode="numeric"
-                              value={row.salePriceIdr}
+                              value={formatThousandsId(row.salePriceIdr)}
                               onChange={(e) => {
-                                const val = e.target.value.replace(/[^\d]/g, '');
+                                const val = parseThousandsDigits(e.target.value);
                                 setExtraUnitsList((prev) =>
                                   prev.map((item, i) =>
                                     i === idx

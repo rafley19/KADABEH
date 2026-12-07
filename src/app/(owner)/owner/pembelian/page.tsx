@@ -14,7 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiUploadImage, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah, formatWibDateTime } from '@/lib/money';
+import {
+  formatRupiah,
+  formatThousandsId,
+  formatWibDateTime,
+  parseThousandsDigits,
+} from '@/lib/money';
 import type { OwnerProductView } from '@/server/services/catalog.service';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -525,16 +530,16 @@ export default function OwnerPurchasesPage() {
                       />
 
                       <Input
-                        value={line.unitCostInputIdr}
+                        inputMode="numeric"
+                        value={formatThousandsId(line.unitCostInputIdr)}
                         onChange={(e) =>
                           setLines((prev) =>
                             prev.map((x, i) =>
                               i === idx
                                 ? {
                                     ...x,
-                                    unitCostInputIdr: e.target.value.replace(
-                                      /[^\d]/g,
-                                      ''
+                                    unitCostInputIdr: parseThousandsDigits(
+                                      e.target.value
                                     ),
                                   }
                                 : x

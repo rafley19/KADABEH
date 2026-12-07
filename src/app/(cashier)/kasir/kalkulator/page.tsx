@@ -3,7 +3,11 @@
 import * as React from 'react';
 import Decimal from 'decimal.js';
 import { Calculator, Delete, Scale } from 'lucide-react';
-import { formatRupiah } from '@/lib/money';
+import {
+  formatRupiah,
+  formatThousandsId,
+  parseThousandsDigits,
+} from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -305,12 +309,12 @@ export default function CashierCalculatorPage() {
                 <Input
                   type="text"
                   inputMode="numeric"
-                  value={unitPriceInput}
+                  value={formatThousandsId(unitPriceInput)}
                   onChange={(e) =>
-                    setUnitPriceInput(e.target.value.replace(/[^\d]/g, ''))
+                    setUnitPriceInput(parseThousandsDigits(e.target.value))
                   }
                   className="tabular-nums"
-                  placeholder="38000"
+                  placeholder="38.000"
                 />
               </div>
 
@@ -321,12 +325,12 @@ export default function CashierCalculatorPage() {
                 <Input
                   type="text"
                   inputMode="numeric"
-                  value={paidInput}
+                  value={formatThousandsId(paidInput)}
                   onChange={(e) =>
-                    setPaidInput(e.target.value.replace(/[^\d]/g, ''))
+                    setPaidInput(parseThousandsDigits(e.target.value))
                   }
                   className="tabular-nums"
-                  placeholder="100000"
+                  placeholder="100.000"
                 />
               </div>
             </div>

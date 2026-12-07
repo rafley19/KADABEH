@@ -3,7 +3,12 @@
 import * as React from 'react';
 import { AlertCircle, Check, Loader2, Percent, Plus, X } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah, formatWibDateTime } from '@/lib/money';
+import {
+  formatRupiah,
+  formatThousandsId,
+  formatWibDateTime,
+  parseThousandsDigits,
+} from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -267,9 +272,13 @@ export default function OwnerDiscountsPage() {
                   </label>
                   <select
                     value={discountType}
-                    onChange={(e) =>
-                      setDiscountType(e.target.value as 'fixed' | 'percentage')
-                    }
+                    onChange={(e) => {
+                      const nextType = e.target.value as 'fixed' | 'percentage';
+                      setDiscountType(nextType);
+                      if (nextType === 'fixed') {
+                        setValue((prev) => parseThousandsDigits(prev));
+                      }
+                    }}
                     className="h-11 w-full rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3 text-sm"
                   >
                     <option value="fixed">Nominal (Rp)</option>
@@ -281,10 +290,20 @@ export default function OwnerDiscountsPage() {
                     Nilai ({discountType === 'percentage' ? '%' : 'Rp'}) *
                   </label>
                   <Input
-                    inputMode="decimal"
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                    placeholder={discountType === 'percentage' ? '10' : '5000'}
+                    inputMode={discountType === 'fixed' ? 'numeric' : 'decimal'}
+                    value={
+                      discountType === 'fixed'
+                        ? formatThousandsId(value)
+                        : value
+                    }
+                    onChange={(e) =>
+                      setValue(
+                        discountType === 'fixed'
+                          ? parseThousandsDigits(e.target.value)
+                          : e.target.value
+                      )
+                    }
+                    placeholder={discountType === 'percentage' ? '10' : '5.000'}
                     className="tabular-nums"
                     required
                     disabled={saving}
