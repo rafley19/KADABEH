@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah } from '@/lib/money';
+import { computeOrderLinePricing, formatRupiah } from '@/lib/money';
 import type { CashierProductView } from '@/server/services/catalog.service';
 import type { ReceiptSnapshotData } from '@/server/services/order.service';
 import { Button } from '@/components/ui/button';
@@ -142,9 +142,16 @@ export function ReviseOrderModal({
     return lines.reduce((sum, l) => {
       const p = products.find((x) => x.id === l.productId);
       const opt = p?.saleOptions.find((o) => o.unitId === l.unitId);
-      const qty = Number(l.qtyInput || 0);
-      const price = Number(opt?.salePriceIdr || 0);
-      return sum + (Number.isFinite(qty) ? qty * price : 0);
+      const qtyNum = Number((l.qtyInput || '0').replace(',', '.'));
+      if (!Number.isFinite(qtyNum) || qtyNum <= 0 || !opt) return sum;
+      const { lineSubtotal } = computeOrderLinePricing({
+        qtyInput: qtyNum,
+        unitPriceIdr: opt.salePriceIdr || '0',
+        unitCode: opt.unitCode,
+        categoryName: p?.categoryName,
+        productName: p?.name,
+      });
+      return sum + Number(lineSubtotal.toFixed(2));
     }, 0);
   }, [lines, products]);
 

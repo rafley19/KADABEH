@@ -17,7 +17,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
-import { formatRupiah } from '@/lib/money';
+import {
+  computeOrderLinePricing,
+  formatRupiah,
+  isEggProduct,
+} from '@/lib/money';
 import type { CashierProductView, ProductSaleOption } from '@/server/services/catalog.service';
 import type { ReceiptSnapshotData } from '@/server/services/order.service';
 import {
@@ -37,6 +41,7 @@ interface CartItem {
   key: string; // productId:unitId
   productId: string;
   productName: string;
+  categoryName: string;
   sku: string;
   unitId: string;
   unitCode: string;
@@ -159,6 +164,7 @@ export function PosTerminal({
           key,
           productId: prod.id,
           productName: prod.name,
+          categoryName: prod.categoryName,
           sku: prod.sku,
           unitId: opt.unitId,
           unitCode: opt.unitCode,
@@ -215,9 +221,14 @@ export function PosTerminal({
 
   const subtotalDec = React.useMemo(() => {
     return cart.reduce((acc, item) => {
-      const q = new Decimal(item.qtyInput || 0);
-      const p = new Decimal(item.unitPriceIdr || 0);
-      return acc.plus(q.times(p).toDecimalPlaces(2, Decimal.ROUND_HALF_UP));
+      const { lineSubtotal } = computeOrderLinePricing({
+        qtyInput: item.qtyInput || 0,
+        unitPriceIdr: item.unitPriceIdr || 0,
+        unitCode: item.unitCode,
+        categoryName: item.categoryName,
+        productName: item.productName,
+      });
+      return acc.plus(lineSubtotal);
     }, new Decimal(0));
   }, [cart]);
 
@@ -588,9 +599,20 @@ export function PosTerminal({
             ) : (
               <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
                 {cart.map((item) => {
-                  const lineTotal = new Decimal(item.qtyInput || 0)
-                    .times(new Decimal(item.unitPriceIdr || 0))
-                    .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+                  const { lineSubtotal, isRetailMarkupApplied } =
+                    computeOrderLinePricing({
+                      qtyInput: item.qtyInput || 0,
+                      unitPriceIdr: item.unitPriceIdr || 0,
+                      unitCode: item.unitCode,
+                      categoryName: item.categoryName,
+                      productName: item.productName,
+                    });
+                  const isEggKgItem =
+                    item.unitCode.toLowerCase() === 'kg' &&
+                    isEggProduct({
+                      categoryName: item.categoryName,
+                      productName: item.productName,
+                    });
 
                   return (
                     <div
@@ -604,6 +626,11 @@ export function PosTerminal({
                           </p>
                           <p className="text-[11px] text-[#6B6B68] tabular-nums">
                             {formatRupiah(item.unitPriceIdr)} / {item.unitCode}
+                            {isRetailMarkupApplied && (
+                              <span className="ml-1.5 inline-block rounded-full bg-[#FEF3C7] text-[#92400E] px-1.5 py-0.5 text-[9px] font-semibold">
+                                Eceran +10% (&lt;1 kg)
+                              </span>
+                            )}
                           </p>
                         </div>
                         <button
@@ -655,9 +682,31 @@ export function PosTerminal({
                         </div>
 
                         <span className="text-xs font-bold text-[#111111] tabular-nums">
-                          {formatRupiah(lineTotal.toFixed(2))}
+                          {formatRupiah(lineSubtotal.toFixed(2))}
                         </span>
                       </div>
+
+                      {isEggKgItem && (
+                        <div className="flex items-center gap-1 pt-0.5">
+                          <span className="text-[10px] text-[#6B6B68] mr-1">
+                            Pilih cepat:
+                          </span>
+                          {['0.25', '0.5', '1'].map((qPreset) => (
+                            <button
+                              key={qPreset}
+                              type="button"
+                              onClick={() => updateCartQty(item.key, qPreset)}
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums border transition-colors ${
+                                item.qtyInput === qPreset
+                                  ? 'bg-[#111111] text-white border-[#111111]'
+                                  : 'bg-white text-[#6B6B68] border-[#EAEAE8] hover:text-[#111111]'
+                              }`}
+                            >
+                              {qPreset} kg
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
