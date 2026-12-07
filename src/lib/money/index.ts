@@ -27,6 +27,75 @@ export function mulMoney(
   return toDecimal(qty).times(toDecimal(unitPrice)).toFixed(2);
 }
 
+export function isEggProduct(params: {
+  categoryName?: string | null;
+  productName?: string | null;
+}): boolean {
+  const cat = (params.categoryName || '').toLowerCase();
+  const prod = (params.productName || '').toLowerCase();
+  return cat.includes('telur') || prod.includes('telur');
+}
+
+/**
+ * Computes line pricing including retail markup (+10% rounded up to whole thousands)
+ * when buying egg products in unit `kg` under 1 kg (e.g. 0.5 kg, 0.25 kg).
+ * Purchases >= 1 kg or in non-kg units (e.g. butir, tray) use the exact configured unit price.
+ */
+export function computeOrderLinePricing(params: {
+  qtyInput: Decimal.Value;
+  unitPriceIdr: Decimal.Value;
+  unitCode: string;
+  categoryName?: string | null;
+  productName?: string | null;
+}): {
+  lineSubtotal: Decimal;
+  effectiveUnitPrice: Decimal;
+  isRetailMarkupApplied: boolean;
+} {
+  const rawQtyStr =
+    typeof params.qtyInput === 'object'
+      ? params.qtyInput.toString()
+      : String(params.qtyInput ?? '').replace(',', '.').trim();
+  const safeQtyStr = /^\d+(\.\d+)?$/.test(rawQtyStr)
+    ? rawQtyStr
+    : Number.isFinite(Number(rawQtyStr)) && Number(rawQtyStr) >= 0
+      ? String(Number(rawQtyStr))
+      : '0';
+  const qty = toDecimal(safeQtyStr);
+  const basePrice = toDecimal(params.unitPriceIdr);
+  const isKgUnderOne =
+    params.unitCode.trim().toLowerCase() === 'kg' && qty.gt(0) && qty.lt(1);
+
+  if (
+    isKgUnderOne &&
+    isEggProduct({
+      categoryName: params.categoryName,
+      productName: params.productName,
+    })
+  ) {
+    // 10% retail markup rounded up to nearest Rp 1.000 (e.g. 10.250 -> 11.000)
+    const rawSubtotal = qty.times(basePrice).times(new Decimal('1.1'));
+    const roundedSubtotal = rawSubtotal.div(1000).ceil().times(1000);
+    const effectiveUnitPrice = roundedSubtotal
+      .div(qty)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    return {
+      lineSubtotal: roundedSubtotal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
+      effectiveUnitPrice,
+      isRetailMarkupApplied: true,
+    };
+  }
+
+  const lineSubtotal = qty
+    .times(basePrice)
+    .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  return {
+    lineSubtotal,
+    effectiveUnitPrice: basePrice,
+    isRetailMarkupApplied: false,
+  };
+}
+
 export function formatRupiah(amount: string | number): string {
   const num = Number(toDecimal(amount).toFixed(0));
   return new Intl.NumberFormat('id-ID', {
