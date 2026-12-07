@@ -42,8 +42,8 @@ export function isEggProduct(params: {
  * Purchases >= 1 kg or in non-kg units (e.g. butir, tray) use the exact configured unit price.
  */
 export function computeOrderLinePricing(params: {
-  qtyInput: Decimal.Value;
-  unitPriceIdr: Decimal.Value;
+  qtyInput: string | number | Decimal;
+  unitPriceIdr: string | number | Decimal;
   unitCode: string;
   categoryName?: string | null;
   productName?: string | null;
@@ -53,7 +53,7 @@ export function computeOrderLinePricing(params: {
   isRetailMarkupApplied: boolean;
 } {
   const rawQtyStr =
-    typeof params.qtyInput === 'object'
+    params.qtyInput instanceof Decimal
       ? params.qtyInput.toString()
       : String(params.qtyInput ?? '').replace(',', '.').trim();
   const safeQtyStr = /^\d+(\.\d+)?$/.test(rawQtyStr)
