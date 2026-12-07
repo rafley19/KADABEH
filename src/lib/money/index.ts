@@ -105,6 +105,25 @@ export function formatRupiah(amount: string | number): string {
   }).format(Number.isFinite(num) ? num : 0);
 }
 
+/** Format digit string with Indonesian dot thousand separators (e.g. "100000" -> "100.000"). */
+export function formatThousandsId(
+  raw: string | number | null | undefined
+): string {
+  const digits = String(raw ?? '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  const normalized = digits.replace(/^0+(?=\d)/, '');
+  return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+/** Extract clean numeric digit string from dot-formatted nominal text (e.g. "100.000" -> "100000"). */
+export function parseThousandsDigits(
+  formatted: string | null | undefined
+): string {
+  const digits = String(formatted ?? '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return digits.replace(/^0+(?=\d)/, '');
+}
+
 export function formatWibDateTime(dateInput: Date | string | null | undefined): string {
   if (!dateInput) return '-';
   const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;

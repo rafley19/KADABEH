@@ -20,7 +20,9 @@ import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import {
   computeOrderLinePricing,
   formatRupiah,
+  formatThousandsId,
   isEggProduct,
+  parseThousandsDigits,
 } from '@/lib/money';
 import type { CashierProductView, ProductSaleOption } from '@/server/services/catalog.service';
 import type { ReceiptSnapshotData } from '@/server/services/order.service';
@@ -796,11 +798,11 @@ export function PosTerminal({
                 </label>
                 <Input
                   inputMode="numeric"
-                  value={cashReceived}
+                  value={formatThousandsId(cashReceived)}
                   onChange={(e) =>
-                    setCashReceived(e.target.value.replace(/[^\d]/g, ''))
+                    setCashReceived(parseThousandsDigits(e.target.value))
                   }
-                  placeholder={subtotalDec.toFixed(0)}
+                  placeholder={formatThousandsId(subtotalDec.toFixed(0))}
                   className="text-base font-bold tabular-nums"
                   disabled={submitting}
                 />

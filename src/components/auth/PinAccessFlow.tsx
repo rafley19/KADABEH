@@ -17,6 +17,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
+import { formatThousandsId, parseThousandsDigits } from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -958,9 +959,9 @@ export function PinAccessFlow() {
                       id="opening-cash"
                       type="text"
                       inputMode="numeric"
-                      value={openingCash}
+                      value={formatThousandsId(openingCash)}
                       onChange={(e) =>
-                        setOpeningCash(e.target.value.replace(/[^\d]/g, ''))
+                        setOpeningCash(parseThousandsDigits(e.target.value))
                       }
                       placeholder="0"
                       className="tabular-nums"
