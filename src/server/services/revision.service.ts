@@ -9,6 +9,7 @@ import {
   orders,
   paymentAdjustments,
   payments,
+  productCategories,
   productPrices,
   products,
   productUnitConversions,
@@ -19,6 +20,7 @@ import {
 import type { ActiveAuthContext } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
 import { ensureDatabaseBootstrapped } from '@/lib/db/bootstrap';
+import { computeOrderLinePricing } from '@/lib/money';
 import { isWithin24Hours } from '@/lib/permissions/rbac';
 import {
   ConflictError,
@@ -142,11 +144,12 @@ export async function reportAndReviseOrder(
       ])
     ).sort();
 
-    const [prodRows, unitRows, convRows, priceRows] = await Promise.all([
+    const [prodRows, catRows, unitRows, convRows, priceRows] = await Promise.all([
       tx
         .select()
         .from(products)
         .where(inArray(products.id, allInvolvedProductIds)),
+      tx.select().from(productCategories),
       tx.select().from(productUnits),
       tx
         .select()
@@ -165,6 +168,7 @@ export async function reportAndReviseOrder(
     ]);
 
     const prodMap = new Map(prodRows.map((p) => [p.id, p]));
+    const catMap = new Map(catRows.map((c) => [c.id, c.name]));
     const unitMap = new Map(unitRows.map((u) => [u.id, u]));
     const convMap = new Map(
       convRows.map((c) => [`${c.productId}:${c.fromUnitId}`, c])
@@ -257,16 +261,21 @@ export async function reportAndReviseOrder(
 
       const explicitPrice = priceMap.get(`${prod.id}:${unit.id}`);
       const basePrice = priceMap.get(`${prod.id}:${prod.baseUnitId}`);
-      const unitPrice = explicitPrice
+      const rawUnitPrice = explicitPrice
         ? new Decimal(explicitPrice)
         : basePrice
           ? new Decimal(basePrice).times(mult)
           : new Decimal(0);
 
+      const { lineSubtotal, effectiveUnitPrice } = computeOrderLinePricing({
+        qtyInput,
+        unitPriceIdr: rawUnitPrice,
+        unitCode: unit.code,
+        categoryName: catMap.get(prod.categoryId),
+        productName: prod.name,
+      });
+
       const qtyBase = qtyInput.times(mult).toDecimalPlaces(4);
-      const lineSubtotal = qtyInput
-        .times(unitPrice)
-        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
       const invState = invMap.get(prod.id);
       const wacCost = invState?.wacCost ?? new Decimal(0);
       const lineCogs = qtyBase
@@ -281,7 +290,7 @@ export async function reportAndReviseOrder(
         unitCodeSnapshot: unit.code,
         qtyInput,
         qtyBase,
-        unitPrice,
+        unitPrice: effectiveUnitPrice,
         wacCost,
         lineSubtotal,
         lineCogs,

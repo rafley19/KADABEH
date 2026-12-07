@@ -13,6 +13,7 @@ import {
   orders,
   paymentAdjustments,
   payments,
+  productCategories,
   productPrices,
   products,
   productUnitConversions,
@@ -24,6 +25,7 @@ import {
 import type { ActiveAuthContext } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
 import { ensureDatabaseBootstrapped } from '@/lib/db/bootstrap';
+import { computeOrderLinePricing } from '@/lib/money';
 import {
   ConflictError,
   ForbiddenError,
@@ -302,13 +304,14 @@ export async function createPosOrder(
       new Set(input.items.map((i) => i.productId))
     ).sort();
 
-    const [prodRows, unitRows, convRows, priceRows] = await Promise.all([
+    const [prodRows, catRows, unitRows, convRows, priceRows] = await Promise.all([
       tx
         .select()
         .from(products)
         .where(
           and(inArray(products.id, uniqueProductIds), eq(products.isActive, true))
         ),
+      tx.select().from(productCategories),
       tx.select().from(productUnits),
       tx
         .select()
@@ -327,6 +330,7 @@ export async function createPosOrder(
     ]);
 
     const prodMap = new Map(prodRows.map((p) => [p.id, p]));
+    const catMap = new Map(catRows.map((c) => [c.id, c.name]));
     const unitMap = new Map(unitRows.map((u) => [u.id, u]));
     const convMap = new Map(
       convRows.map((c) => [`${c.productId}:${c.fromUnitId}`, c])
@@ -428,16 +432,21 @@ export async function createPosOrder(
 
       const explicitUnitPrice = priceMap.get(`${prod.id}:${unit.id}`);
       const baseUnitPrice = priceMap.get(`${prod.id}:${prod.baseUnitId}`);
-      const unitPrice = explicitUnitPrice
+      const rawUnitPrice = explicitUnitPrice
         ? new Decimal(explicitUnitPrice)
         : baseUnitPrice
           ? new Decimal(baseUnitPrice).times(multiplier)
           : new Decimal(0);
 
+      const { lineSubtotal, effectiveUnitPrice } = computeOrderLinePricing({
+        qtyInput,
+        unitPriceIdr: rawUnitPrice,
+        unitCode: unit.code,
+        categoryName: catMap.get(prod.categoryId),
+        productName: prod.name,
+      });
+
       const qtyBase = qtyInput.times(multiplier).toDecimalPlaces(4);
-      const lineSubtotal = qtyInput
-        .times(unitPrice)
-        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
       const invState = invMap.get(prod.id)!;
       const lineCogs = qtyBase
@@ -452,7 +461,7 @@ export async function createPosOrder(
         unitCodeSnapshot: unit.code,
         qtyInput,
         qtyBase,
-        unitPrice,
+        unitPrice: effectiveUnitPrice,
         wacCost: invState.wacCost,
         lineSubtotal,
         lineCogs,
