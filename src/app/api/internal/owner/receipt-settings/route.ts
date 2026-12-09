@@ -10,6 +10,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 const receiptSchema = z.object({
+  branchId: z.string().uuid().optional().nullable(),
   businessName: z.string().trim().min(2).max(120),
   logoUrl: z.string().max(1500000).default(''),
   showLogo: z.boolean().default(false),
@@ -19,11 +20,13 @@ const receiptSchema = z.object({
   paperWidthMm: z.enum(['58', '80']).default('58'),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    await requireOwnerFull();
-    const settings = await getReceiptSettingsForOwner();
-    return okResponse({ settings });
+    const owner = await requireOwnerFull();
+    const url = new URL(request.url);
+    const branchId = url.searchParams.get('branchId') || owner.branchId;
+    const data = await getReceiptSettingsForOwner(branchId);
+    return okResponse(data);
   } catch (err) {
     return handleApiError(err);
   }
@@ -35,6 +38,7 @@ export async function PUT(request: Request) {
     const body = receiptSchema.parse(await request.json());
     const saved = await updateReceiptSettingsForOwner({
       ...body,
+      branchId: body.branchId || owner.branchId,
       actorUserId: owner.authenticatorUserId,
       ipAddress: getClientIp(request),
     });

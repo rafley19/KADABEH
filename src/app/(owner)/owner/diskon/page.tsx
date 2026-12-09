@@ -1,7 +1,16 @@
 'use client';
 
 import * as React from 'react';
-import { AlertCircle, Check, Loader2, Percent, Plus, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  Loader2,
+  Pencil,
+  Percent,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import {
   formatRupiah,
@@ -34,6 +43,8 @@ export default function OwnerDiscountsPage() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = React.useState(false);
+  const [editingDiscount, setEditingDiscount] =
+    React.useState<DiscountRow | null>(null);
   const [name, setName] = React.useState('');
   const [code, setCode] = React.useState('');
   const [discountType, setDiscountType] = React.useState<'fixed' | 'percentage'>(
@@ -41,8 +52,13 @@ export default function OwnerDiscountsPage() {
   );
   const [value, setValue] = React.useState('');
   const [maxUses, setMaxUses] = React.useState('');
+  const [isActive, setIsActive] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [actionNotice, setActionNotice] = React.useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] =
+    React.useState<DiscountRow | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
 
   const loadData = React.useCallback(async () => {
     setLoading(true);
@@ -67,23 +83,64 @@ export default function OwnerDiscountsPage() {
     void loadData();
   }, [loadData]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingDiscount(null);
+    setName('');
+    setCode('');
+    setDiscountType('fixed');
+    setValue('');
+    setMaxUses('');
+    setIsActive(true);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (d: DiscountRow) => {
+    setEditingDiscount(d);
+    setName(d.name);
+    setCode(d.code);
+    setDiscountType(d.discountType);
+    setValue(
+      d.discountType === 'fixed'
+        ? parseThousandsDigits(String(Math.round(Number(d.value))))
+        : String(Number(d.value))
+    );
+    setMaxUses(d.maxUses !== null ? String(d.maxUses) : '');
+    setIsActive(d.isActive);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleSaveDiscount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
     setFormError(null);
+    setActionNotice(null);
     setSaving(true);
     try {
-      await apiFetch('/api/internal/owner/discounts', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          code: code.trim().toUpperCase(),
-          discountType,
-          value: value.replace(/[^\d.]/g, ''),
-          maxUses: maxUses ? Number(maxUses) : null,
-        }),
-      });
+      const payload = {
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        discountType,
+        value: value.replace(/[^\d.]/g, ''),
+        maxUses: maxUses ? Number(maxUses) : null,
+        isActive,
+      };
+      if (editingDiscount) {
+        await apiFetch(`/api/internal/owner/discounts/${editingDiscount.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        setActionNotice(`Diskon ${payload.code} berhasil diperbarui.`);
+      } else {
+        await apiFetch('/api/internal/owner/discounts', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setActionNotice(`Kode diskon ${payload.code} berhasil ditambahkan.`);
+      }
       setModalOpen(false);
+      setEditingDiscount(null);
       setName('');
       setCode('');
       setValue('');
@@ -93,10 +150,39 @@ export default function OwnerDiscountsPage() {
       setFormError(
         err instanceof ApiClientError
           ? err.message
-          : 'Gagal membuat kode diskon.'
+          : 'Gagal menyimpan data diskon.'
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteDiscount = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setErrorMsg(null);
+    setActionNotice(null);
+    try {
+      const res = await apiFetch<{
+        id: string;
+        code: string;
+        mode: 'deleted' | 'archived';
+      }>(`/api/internal/owner/discounts/${deleteTarget.id}`, {
+        method: 'DELETE',
+      });
+      setActionNotice(
+        res.mode === 'archived'
+          ? `Diskon ${res.code} pernah dipakai pada transaksi sehingga diarsipkan dan dinonaktifkan dari kasir.`
+          : `Diskon ${res.code} berhasil dihapus permanen.`
+      );
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError ? err.message : 'Gagal menghapus diskon.'
+      );
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -132,17 +218,24 @@ export default function OwnerDiscountsPage() {
             validasi kuota otomatis di server.
           </p>
         </div>
-        <Button
-          type="button"
-          onClick={() => {
-            setFormError(null);
-            setModalOpen(true);
-          }}
-        >
+        <Button type="button" onClick={openCreateModal}>
           <Plus className="h-4 w-4" />
           Buat Kode Diskon
         </Button>
       </div>
+
+      {actionNotice && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-4 py-3 text-sm text-[#166534]">
+          <span>{actionNotice}</span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-xs underline"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="flex items-start gap-2 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-4 py-3 text-sm text-[#991B1B]">
@@ -201,14 +294,35 @@ export default function OwnerDiscountsPage() {
                     </p>
                   </div>
 
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handleToggle(d)}
-                  >
-                    {d.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openEditModal(d)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Ubah
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleToggle(d)}
+                    >
+                      {d.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDeleteTarget(d)}
+                      className="text-[#991B1B] border-[#FECACA] hover:bg-[#FEF2F2]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Hapus
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -225,7 +339,7 @@ export default function OwnerDiscountsPage() {
           <div className="relative z-10 w-full max-w-md rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-[#111111]">
-                Buat Kode Diskon Baru
+                {editingDiscount ? 'Edit Kode Diskon' : 'Buat Kode Diskon Baru'}
               </h2>
               <button
                 type="button"
@@ -236,7 +350,7 @@ export default function OwnerDiscountsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreate} className="space-y-3.5">
+            <form onSubmit={handleSaveDiscount} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-medium text-[#6B6B68] mb-1">
                   Nama Promo *
@@ -327,6 +441,19 @@ export default function OwnerDiscountsPage() {
                 />
               </div>
 
+              {editingDiscount && (
+                <label className="flex items-center gap-2 text-xs text-[#111111] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={isActive}
+                    onChange={(e) => setIsActive(e.target.checked)}
+                    className="h-4 w-4 rounded"
+                    disabled={saving}
+                  />
+                  Diskon aktif dan tersedia di dropdown Kasir POS
+                </label>
+              )}
+
               {formError && (
                 <p className="text-xs text-[#991B1B]">{formError}</p>
               )}
@@ -342,10 +469,53 @@ export default function OwnerDiscountsPage() {
                 </Button>
                 <Button type="submit" disabled={saving}>
                   <Check className="h-4 w-4" />
-                  {saving ? 'Menyimpan...' : 'Simpan Diskon'}
+                  {saving
+                    ? 'Menyimpan...'
+                    : editingDiscount
+                      ? 'Simpan Perubahan'
+                      : 'Simpan Diskon'}
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#111111]/35"
+            onClick={() => !deleting && setDeleteTarget(null)}
+          />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-xl space-y-4">
+            <h2 className="text-base font-semibold text-[#111111]">
+              Hapus Kode Diskon?
+            </h2>
+            <p className="text-xs text-[#6B6B68] leading-relaxed">
+              Kode diskon <strong>{deleteTarget.code}</strong> ({deleteTarget.name})
+              {deleteTarget.usedCount > 0
+                ? ' sudah pernah dipakai di riwayat transaksi sehingga akan diarsipkan & disembunyikan dari daftar aktif.'
+                : ' belum pernah dipakai dan akan dihapus permanen.'}
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleDeleteDiscount()}
+                disabled={deleting}
+                className="bg-[#991B1B] hover:bg-[#7F1D1D] text-white"
+              >
+                <Trash2 className="h-4 w-4" />
+                {deleting ? 'Menghapus...' : 'Ya, Hapus'}
+              </Button>
+            </div>
           </div>
         </div>
       )}

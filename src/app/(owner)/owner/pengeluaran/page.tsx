@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
   AlertCircle,
+  Building2,
   Check,
   ImagePlus,
   Loader2,
@@ -33,7 +34,15 @@ interface ExpenseRow {
   proofUrl: string;
 }
 
+interface BranchOption {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export default function OwnerExpensesPage() {
+  const [branches, setBranches] = React.useState<BranchOption[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = React.useState('');
   const [categories, setCategories] = React.useState<
     Array<{ id: string; name: string }>
   >([]);
@@ -57,10 +66,22 @@ export default function OwnerExpensesPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await apiFetch<{
-        categories: Array<{ id: string; name: string }>;
-        expenses: ExpenseRow[];
-      }>('/api/internal/owner/expenses');
+      const [branchRes, res] = await Promise.all([
+        apiFetch<{
+          activeBranchId: string;
+          branches: BranchOption[];
+        }>('/api/internal/owner/active-branch'),
+        apiFetch<{
+          categories: Array<{ id: string; name: string }>;
+          expenses: ExpenseRow[];
+        }>('/api/internal/owner/expenses'),
+      ]);
+      if (branchRes.branches) {
+        setBranches(branchRes.branches);
+      }
+      if (branchRes.activeBranchId) {
+        setSelectedBranchId((prev) => prev || branchRes.activeBranchId);
+      }
       setCategories(res.categories || []);
       setExpenses(res.expenses || []);
     } catch (err) {
@@ -77,6 +98,35 @@ export default function OwnerExpensesPage() {
   React.useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ branchId?: string }>).detail;
+      if (detail?.branchId) {
+        setSelectedBranchId(detail.branchId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, []);
+
+  const handleSelectBranch = async (nextBranchId: string) => {
+    setSelectedBranchId(nextBranchId);
+    try {
+      await apiFetch('/api/internal/owner/active-branch', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: nextBranchId }),
+      });
+      window.dispatchEvent(
+        new CustomEvent('owner-branch-changed', {
+          detail: { branchId: nextBranchId },
+        })
+      );
+    } catch {
+      // Tetap gunakan pilihan cabang di halaman ini
+    }
+  };
 
   const openModal = () => {
     setCategoryId(categories[0]?.id ?? '');
@@ -116,6 +166,7 @@ export default function OwnerExpensesPage() {
       await apiFetch('/api/internal/owner/expenses', {
         method: 'POST',
         body: JSON.stringify({
+          branchId: selectedBranchId || undefined,
           categoryId,
           amountIdr: amountIdr.replace(/[^\d]/g, ''),
           paymentMethod,
@@ -153,7 +204,24 @@ export default function OwnerExpensesPage() {
             <span className="font-bold">Pengeluaran</span>
           </h1>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {branches.length > 0 && (
+            <div className="flex items-center gap-2 rounded-full border border-[#EAEAE8] bg-white px-3.5 py-2">
+              <Building2 className="h-4 w-4 text-[#6B6B68] shrink-0" />
+              <select
+                value={selectedBranchId}
+                onChange={(e) => void handleSelectBranch(e.target.value)}
+                aria-label="Pilih cabang pengeluaran"
+                className="bg-transparent text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="rounded-2xl border border-[#EAEAE8] bg-white px-4 py-2 text-right tabular-nums">
             <p className="text-[10px] text-[#6B6B68]">Total Tercatat</p>
             <p className="text-sm font-bold text-[#111111]">

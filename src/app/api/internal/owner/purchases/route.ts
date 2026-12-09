@@ -51,6 +51,7 @@ export async function POST(request: Request) {
     const body = createPurchaseSchema.parse(await request.json());
     const res = await createPurchase({
       ...body,
+      branchId: body.branchId || owner.branchId,
       actorUserId: owner.authenticatorUserId,
       ipAddress: getClientIp(request),
     });

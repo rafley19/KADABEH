@@ -37,6 +37,7 @@ export async function POST(request: Request) {
     const body = createExpenseSchema.parse(await request.json());
     const created = await createExpense({
       ...body,
+      branchId: body.branchId || owner.branchId,
       actorUserId: owner.authenticatorUserId,
       ipAddress: getClientIp(request),
     });

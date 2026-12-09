@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowDownUp,
   Boxes,
+  Building2,
   Check,
   Loader2,
   Search,
@@ -75,8 +76,16 @@ const MODE_LABELS: Record<StockAdjustmentMode, string> = {
   expired: 'Kedaluwarsa / Basi (−)',
 };
 
+interface BranchOption {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export default function OwnerStockPage() {
   const [branchName, setBranchName] = React.useState('Cabang Utama');
+  const [branches, setBranches] = React.useState<BranchOption[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = React.useState<string>('');
   const [items, setItems] = React.useState<OwnerStockItem[]>([]);
   const [movements, setMovements] = React.useState<StockMovementRow[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -92,16 +101,27 @@ export default function OwnerStockPage() {
   const [saving, setSaving] = React.useState(false);
   const [modalError, setModalError] = React.useState<string | null>(null);
 
-  const loadData = React.useCallback(async () => {
+  const loadData = React.useCallback(async (branchIdOverride?: string) => {
     setLoading(true);
     setErrorMsg(null);
     try {
+      const targetBranch = branchIdOverride ?? selectedBranchId;
+      const url = targetBranch
+        ? `/api/internal/owner/inventory?branchId=${encodeURIComponent(targetBranch)}`
+        : '/api/internal/owner/inventory';
       const res = await apiFetch<{
         branch: { id: string; name: string };
+        branches?: BranchOption[];
         items: OwnerStockItem[];
         movements: StockMovementRow[];
-      }>('/api/internal/owner/inventory');
+      }>(url);
       setBranchName(res.branch?.name || 'Cabang Utama');
+      if (res.branches && res.branches.length > 0) {
+        setBranches(res.branches);
+      }
+      if (!targetBranch && res.branch?.id) {
+        setSelectedBranchId(res.branch.id);
+      }
       setItems(res.items || []);
       setMovements(res.movements || []);
     } catch (err) {
@@ -113,7 +133,36 @@ export default function OwnerStockPage() {
     } finally {
       setLoading(false);
     }
+  }, [selectedBranchId]);
+
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ branchId?: string }>).detail;
+      if (detail?.branchId) {
+        setSelectedBranchId(detail.branchId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
   }, []);
+
+  const handleSelectBranch = async (nextBranchId: string) => {
+    setSelectedBranchId(nextBranchId);
+    try {
+      await apiFetch('/api/internal/owner/active-branch', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: nextBranchId }),
+      });
+      window.dispatchEvent(
+        new CustomEvent('owner-branch-changed', {
+          detail: { branchId: nextBranchId },
+        })
+      );
+    } catch {
+      // Tetap muat data cabang yang dipilih di halaman ini
+    }
+  };
 
   React.useEffect(() => {
     void loadData();
@@ -148,6 +197,7 @@ export default function OwnerStockPage() {
       await apiFetch('/api/internal/owner/inventory', {
         method: 'POST',
         body: JSON.stringify({
+          branchId: selectedBranchId || undefined,
           productId: target.productId,
           mode,
           quantityBase: cleanedQty,
@@ -195,11 +245,30 @@ export default function OwnerStockPage() {
             <span className="font-bold">Produk</span>
           </h1>
         </div>
-        <div className="rounded-2xl border border-[#EAEAE8] bg-white px-4 py-2.5 text-right">
-          <p className="text-[11px] text-[#6B6B68]">Estimasi Nilai Persediaan</p>
-          <p className="text-lg font-bold text-[#111111] tabular-nums">
-            {formatRupiah(totalInventoryValue)}
-          </p>
+        <div className="flex flex-wrap items-center gap-3">
+          {branches.length > 0 && (
+            <div className="flex items-center gap-2 rounded-2xl border border-[#EAEAE8] bg-white px-3 py-2">
+              <Building2 className="h-4 w-4 text-[#6B6B68] shrink-0" />
+              <select
+                value={selectedBranchId}
+                onChange={(e) => void handleSelectBranch(e.target.value)}
+                aria-label="Pilih cabang stok"
+                className="bg-transparent text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="rounded-2xl border border-[#EAEAE8] bg-white px-4 py-2.5 text-right">
+            <p className="text-[11px] text-[#6B6B68]">Estimasi Nilai Persediaan</p>
+            <p className="text-lg font-bold text-[#111111] tabular-nums">
+              {formatRupiah(totalInventoryValue)}
+            </p>
+          </div>
         </div>
       </div>
 

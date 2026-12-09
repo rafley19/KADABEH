@@ -28,6 +28,12 @@ interface ReceiptSettingsData {
 }
 
 export default function OwnerReceiptSettingsPage() {
+  const [branches, setBranches] = React.useState<
+    Array<{ id: string; code: string; name: string }>
+  >([]);
+  const [selectedBranchId, setSelectedBranchId] = React.useState<string>('');
+  const [selectedBranchName, setSelectedBranchName] =
+    React.useState<string>('Cabang Utama');
   const [form, setForm] = React.useState<ReceiptSettingsData>({
     businessName: 'KANDANG AYAM BABEH',
     logoUrl: '',
@@ -43,42 +49,62 @@ export default function OwnerReceiptSettingsPage() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      setLoading(true);
-      try {
-        const res = await apiFetch<{ settings: ReceiptSettingsData }>(
-          '/api/internal/owner/receipt-settings'
-        );
-        if (!active) return;
-        if (res.settings) {
-          setForm({
-            businessName: res.settings.businessName || 'KANDANG AYAM BABEH',
-            logoUrl: res.settings.logoUrl || '',
-            showLogo: Boolean(res.settings.showLogo),
-            address: res.settings.address || '',
-            phone: res.settings.phone || '',
-            footerMessage:
-              res.settings.footerMessage || 'Terima kasih sudah berbelanja!',
-            paperWidthMm: res.settings.paperWidthMm === '80' ? '80' : '58',
-          });
-        }
-      } catch (err) {
-        if (!active) return;
-        setErrorMsg(
-          err instanceof ApiClientError
-            ? err.message
-            : 'Gagal memuat pengaturan struk.'
-        );
-      } finally {
-        if (active) setLoading(false);
+  const loadSettings = React.useCallback(async (branchIdParam?: string) => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const qs = branchIdParam
+        ? `?branchId=${encodeURIComponent(branchIdParam)}`
+        : '';
+      const res = await apiFetch<{
+        branches: Array<{ id: string; code: string; name: string }>;
+        branchId: string | null;
+        branchName: string;
+        settings: ReceiptSettingsData;
+      }>(`/api/internal/owner/receipt-settings${qs}`);
+      setBranches(res.branches || []);
+      if (res.branchId) setSelectedBranchId(res.branchId);
+      setSelectedBranchName(res.branchName || 'Cabang Utama');
+      if (res.settings) {
+        setForm({
+          businessName: res.settings.businessName || 'KANDANG AYAM BABEH',
+          logoUrl: res.settings.logoUrl || '',
+          showLogo: Boolean(res.settings.showLogo),
+          address: res.settings.address || '',
+          phone: res.settings.phone || '',
+          footerMessage:
+            res.settings.footerMessage || 'Terima kasih sudah berbelanja!',
+          paperWidthMm: res.settings.paperWidthMm === '80' ? '80' : '58',
+        });
       }
-    })();
-    return () => {
-      active = false;
-    };
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal memuat pengaturan struk.'
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  React.useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const nextId = (ev as CustomEvent<{ branchId?: string }>).detail
+        ?.branchId;
+      if (nextId) {
+        setSelectedBranchId(nextId);
+        void loadSettings(nextId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, [loadSettings]);
 
   const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -109,7 +135,10 @@ export default function OwnerReceiptSettingsPage() {
     try {
       await apiFetch('/api/internal/owner/receipt-settings', {
         method: 'PUT',
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          branchId: selectedBranchId || undefined,
+        }),
       });
       setSuccessMsg(
         'Pengaturan struk tersimpan dan otomatis diterapkan pada transaksi berikutnya.'
@@ -128,21 +157,53 @@ export default function OwnerReceiptSettingsPage() {
   const livePreviewReceipt = React.useMemo(
     () => ({
       ...DUMMY_RECEIPT_PREVIEW,
+      branchName: selectedBranchName,
+      branchAddress: form.address,
+      branchPhone: form.phone,
       store: { ...form },
     }),
-    [form]
+    [form, selectedBranchName]
   );
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#6B6B68]">
-          Printer Thermal 58 mm &amp; 80 mm
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
-          Pengaturan{' '}
-          <span className="font-bold">Struk</span>
-        </h1>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#6B6B68]">
+            Printer Thermal 58 mm &amp; 80 mm
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
+            Pengaturan{' '}
+            <span className="font-bold">Struk</span>
+          </h1>
+          <p className="text-xs text-[#6B6B68] mt-1">
+            Atur detail alamat, telepon, dan format struk masing-masing cabang.
+          </p>
+        </div>
+
+        {branches.length > 0 && (
+          <div className="min-w-[220px]">
+            <label className="block text-[11px] font-medium text-[#6B6B68] mb-1">
+              Cabang
+            </label>
+            <select
+              value={selectedBranchId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedBranchId(nextId);
+                setSuccessMsg(null);
+                void loadSettings(nextId);
+              }}
+              className="h-10 w-full rounded-2xl border border-[#EAEAE8] bg-white px-3 text-sm font-medium text-[#111111]"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {loading ? (

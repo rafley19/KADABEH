@@ -21,10 +21,10 @@ const createClosingSchema = z.object({
 
 export async function GET(request: Request) {
   try {
-    await requireOwnerFull();
+    const owner = await requireOwnerFull();
     const url = new URL(request.url);
     const data = await getCashClosingPreviewAndHistory(
-      url.searchParams.get('branchId')
+      url.searchParams.get('branchId') || owner.branchId
     );
     return okResponse(data);
   } catch (err) {
@@ -38,6 +38,7 @@ export async function POST(request: Request) {
     const body = createClosingSchema.parse(await request.json());
     const created = await recordCashClosing({
       ...body,
+      branchId: body.branchId || owner.branchId,
       actorUserId: owner.authenticatorUserId,
       ipAddress: getClientIp(request),
     });

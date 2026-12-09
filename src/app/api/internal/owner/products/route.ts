@@ -39,9 +39,9 @@ const createProductSchema = z.object({
 
 export async function GET(request: Request) {
   try {
-    await requireOwnerFull();
+    const owner = await requireOwnerFull();
     const url = new URL(request.url);
-    const branchId = url.searchParams.get('branchId');
+    const branchId = url.searchParams.get('branchId') || owner.branchId;
     const data = await listProductsForOwner(branchId);
     return okResponse(data);
   } catch (err) {
@@ -55,6 +55,7 @@ export async function POST(request: Request) {
     const body = createProductSchema.parse(await request.json());
     const product = await createProductWithInitialSetup({
       ...body,
+      branchId: body.branchId || owner.branchId,
       actorUserId: owner.authenticatorUserId,
       ipAddress: getClientIp(request),
     });

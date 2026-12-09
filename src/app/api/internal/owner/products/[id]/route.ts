@@ -52,6 +52,7 @@ export async function PATCH(
     const updated = await updateProduct({
       productId: context.params.id,
       ...body,
+      branchId: body.branchId || owner.branchId,
       actorUserId: owner.authenticatorUserId,
       ipAddress: getClientIp(request),
     });

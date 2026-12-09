@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
   AlertCircle,
+  Building2,
   Check,
   CheckCircle2,
   ImagePlus,
@@ -53,7 +54,15 @@ interface PurchaseLine {
   unitCostInputIdr: string;
 }
 
+interface BranchOption {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export default function OwnerPurchasesPage() {
+  const [branches, setBranches] = React.useState<BranchOption[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = React.useState('');
   const [purchases, setPurchases] = React.useState<PurchaseRow[]>([]);
   const [suppliers, setSuppliers] = React.useState<SupplierOpt[]>([]);
   const [products, setProducts] = React.useState<OwnerProductView[]>([]);
@@ -78,15 +87,29 @@ export default function OwnerPurchasesPage() {
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
 
-  const loadData = React.useCallback(async () => {
+  const loadData = React.useCallback(async (branchIdOverride?: string) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [poRes, supRes, prodRes] = await Promise.all([
+      const targetBranch = branchIdOverride ?? selectedBranchId;
+      const prodUrl = targetBranch
+        ? `/api/internal/owner/products?branchId=${encodeURIComponent(targetBranch)}`
+        : '/api/internal/owner/products';
+      const [branchRes, poRes, supRes, prodRes] = await Promise.all([
+        apiFetch<{
+          activeBranchId: string;
+          branches: BranchOption[];
+        }>('/api/internal/owner/active-branch'),
         apiFetch<{ purchases: PurchaseRow[] }>('/api/internal/owner/purchases'),
         apiFetch<{ suppliers: SupplierOpt[] }>('/api/internal/owner/suppliers'),
-        apiFetch<{ products: OwnerProductView[] }>('/api/internal/owner/products'),
+        apiFetch<{ products: OwnerProductView[] }>(prodUrl),
       ]);
+      if (branchRes.branches) {
+        setBranches(branchRes.branches);
+      }
+      if (!targetBranch && branchRes.activeBranchId) {
+        setSelectedBranchId(branchRes.activeBranchId);
+      }
       setPurchases(poRes.purchases || []);
       setSuppliers((supRes.suppliers || []).filter((s) => s.isActive));
       setProducts(prodRes.products || []);
@@ -99,11 +122,40 @@ export default function OwnerPurchasesPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedBranchId]);
 
   React.useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ branchId?: string }>).detail;
+      if (detail?.branchId) {
+        setSelectedBranchId(detail.branchId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, []);
+
+  const handleSelectBranch = async (nextBranchId: string) => {
+    setSelectedBranchId(nextBranchId);
+    try {
+      await apiFetch('/api/internal/owner/active-branch', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: nextBranchId }),
+      });
+      window.dispatchEvent(
+        new CustomEvent('owner-branch-changed', {
+          detail: { branchId: nextBranchId },
+        })
+      );
+    } catch {
+      // Tetap gunakan pilihan cabang di halaman ini
+    }
+  };
 
   const openCreateModal = () => {
     setSupplierId(suppliers[0]?.id ?? '');
@@ -184,6 +236,7 @@ export default function OwnerPurchasesPage() {
       await apiFetch('/api/internal/owner/purchases', {
         method: 'POST',
         body: JSON.stringify({
+          branchId: selectedBranchId || undefined,
           supplierId,
           paymentMethod,
           paymentStatus,
@@ -263,10 +316,29 @@ export default function OwnerPurchasesPage() {
             Modal Rata-Rata Tertimbang (WAC) dihitung ulang secara presisi.
           </p>
         </div>
-        <Button type="button" onClick={openCreateModal}>
-          <Plus className="h-4 w-4" />
-          Catat Pembelian
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {branches.length > 0 && (
+            <div className="flex items-center gap-2 rounded-full border border-[#EAEAE8] bg-white px-3.5 py-2">
+              <Building2 className="h-4 w-4 text-[#6B6B68] shrink-0" />
+              <select
+                value={selectedBranchId}
+                onChange={(e) => void handleSelectBranch(e.target.value)}
+                aria-label="Pilih cabang pembelian"
+                className="bg-transparent text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <Button type="button" onClick={openCreateModal}>
+            <Plus className="h-4 w-4" />
+            Catat Pembelian
+          </Button>
+        </div>
       </div>
 
       {errorMsg && (

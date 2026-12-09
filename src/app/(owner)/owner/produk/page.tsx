@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
   AlertCircle,
+  Building2,
   Check,
   ImagePlus,
   Loader2,
@@ -65,6 +66,7 @@ export default function OwnerProductsPage() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
   // Filters
+  const [selectedBranchId, setSelectedBranchId] = React.useState<string>('');
   const [search, setSearch] = React.useState('');
   const [selectedCategory, setSelectedCategory] = React.useState<string>('all');
 
@@ -98,23 +100,33 @@ export default function OwnerProductsPage() {
   const [deleting, setDeleting] = React.useState(false);
   const [actionNotice, setActionNotice] = React.useState<string | null>(null);
 
-  // Quick Add Category Modal
+  // Quick Add / Manage Category Modal
   const [catModalOpen, setCatModalOpen] = React.useState(false);
   const [newCatName, setNewCatName] = React.useState('');
   const [savingCat, setSavingCat] = React.useState(false);
   const [catError, setCatError] = React.useState<string | null>(null);
+  const [catNotice, setCatNotice] = React.useState<string | null>(null);
+  const [editingCatId, setEditingCatId] = React.useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = React.useState('');
+  const [confirmDeleteCatId, setConfirmDeleteCatId] = React.useState<string | null>(null);
+  const [catActionBusyId, setCatActionBusyId] = React.useState<string | null>(null);
 
-  const loadData = React.useCallback(async () => {
+  const loadData = React.useCallback(async (branchIdOverride?: string) => {
     setLoading(true);
     setErrorMsg(null);
     try {
+      const targetBranch = branchIdOverride ?? selectedBranchId;
+      const prodUrl = targetBranch
+        ? `/api/internal/owner/products?branchId=${encodeURIComponent(targetBranch)}`
+        : '/api/internal/owner/products';
       const [metaRes, prodRes] = await Promise.all([
         apiFetch<CatalogMeta>('/api/internal/catalog/meta'),
-        apiFetch<{ branchId: string; products: OwnerProductView[] }>(
-          '/api/internal/owner/products'
-        ),
+        apiFetch<{ branchId: string; products: OwnerProductView[] }>(prodUrl),
       ]);
       setMeta(metaRes);
+      if (!targetBranch && prodRes.branchId) {
+        setSelectedBranchId(prodRes.branchId);
+      }
       setProducts(prodRes.products || []);
     } catch (err) {
       setErrorMsg(
@@ -125,11 +137,40 @@ export default function OwnerProductsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedBranchId]);
 
   React.useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ branchId?: string }>).detail;
+      if (detail?.branchId) {
+        setSelectedBranchId(detail.branchId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, []);
+
+  const handleSelectBranch = async (nextBranchId: string) => {
+    setSelectedBranchId(nextBranchId);
+    try {
+      await apiFetch('/api/internal/owner/active-branch', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: nextBranchId }),
+      });
+      window.dispatchEvent(
+        new CustomEvent('owner-branch-changed', {
+          detail: { branchId: nextBranchId },
+        })
+      );
+    } catch {
+      // Tetap tampilkan data cabang yang dipilih
+    }
+  };
 
   const openCreateModal = () => {
     setEditingProduct(null);
@@ -279,6 +320,7 @@ export default function OwnerProductsPage() {
         await apiFetch(`/api/internal/owner/products/${editingProduct.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
+            branchId: selectedBranchId || undefined,
             name: name.trim(),
             sku: sku.trim(),
             categoryId,
@@ -298,6 +340,7 @@ export default function OwnerProductsPage() {
         await apiFetch('/api/internal/owner/products', {
           method: 'POST',
           body: JSON.stringify({
+            branchId: selectedBranchId || undefined,
             name: name.trim(),
             sku: sku.trim() || undefined,
             categoryId,
@@ -384,13 +427,14 @@ export default function OwnerProductsPage() {
     if (savingCat || !newCatName.trim()) return;
     setSavingCat(true);
     setCatError(null);
+    setCatNotice(null);
     try {
       await apiFetch('/api/internal/owner/categories', {
         method: 'POST',
         body: JSON.stringify({ name: newCatName.trim() }),
       });
       setNewCatName('');
-      setCatModalOpen(false);
+      setCatNotice('Kategori baru berhasil ditambahkan.');
       await loadData();
     } catch (err) {
       setCatError(
@@ -400,6 +444,62 @@ export default function OwnerProductsPage() {
       );
     } finally {
       setSavingCat(false);
+    }
+  };
+
+  const handleUpdateCategory = async (catId: string) => {
+    if (!editingCatName.trim() || catActionBusyId) return;
+    setCatActionBusyId(catId);
+    setCatError(null);
+    setCatNotice(null);
+    try {
+      await apiFetch(`/api/internal/owner/categories/${catId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: editingCatName.trim() }),
+      });
+      setEditingCatId(null);
+      setEditingCatName('');
+      setCatNotice('Nama kategori berhasil diperbarui.');
+      await loadData();
+    } catch (err) {
+      setCatError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal memperbarui kategori.'
+      );
+    } finally {
+      setCatActionBusyId(null);
+    }
+  };
+
+  const handleDeleteCategory = async (catId: string) => {
+    if (catActionBusyId) return;
+    setCatActionBusyId(catId);
+    setCatError(null);
+    setCatNotice(null);
+    try {
+      const res = await apiFetch<{ id: string; mode: 'deleted' | 'archived' }>(
+        `/api/internal/owner/categories/${catId}`,
+        { method: 'DELETE' }
+      );
+      setConfirmDeleteCatId(null);
+      if (selectedCategory === catId) {
+        setSelectedCategory('all');
+      }
+      setCatNotice(
+        res.mode === 'archived'
+          ? 'Kategori diarsipkan (sebelumnya dipakai produk yang sudah terhapus).'
+          : 'Kategori berhasil dihapus.'
+      );
+      await loadData();
+    } catch (err) {
+      setCatError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus kategori.'
+      );
+    } finally {
+      setCatActionBusyId(null);
     }
   };
 
@@ -437,16 +537,36 @@ export default function OwnerProductsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {meta.branches.length > 0 && (
+            <div className="flex items-center gap-2 rounded-full border border-[#EAEAE8] bg-white px-3.5 py-2">
+              <Building2 className="h-4 w-4 text-[#6B6B68] shrink-0" />
+              <select
+                value={selectedBranchId}
+                onChange={(e) => void handleSelectBranch(e.target.value)}
+                aria-label="Pilih cabang produk"
+                className="bg-transparent text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
+              >
+                {meta.branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <Button
             type="button"
             variant="outline"
             onClick={() => {
               setCatError(null);
+              setCatNotice(null);
+              setEditingCatId(null);
+              setConfirmDeleteCatId(null);
               setCatModalOpen(true);
             }}
           >
             <Tag className="h-4 w-4" />
-            Kategori Baru
+            Kelola Kategori
           </Button>
           <Button type="button" onClick={openCreateModal}>
             <Plus className="h-4 w-4" />
@@ -1210,49 +1330,197 @@ export default function OwnerProductsPage() {
         </div>
       )}
 
-      {/* Modal Tambah Kategori */}
+      {/* Modal Kelola Kategori */}
       {catModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
             className="fixed inset-0 bg-[#111111]/35 backdrop-blur-[1px]"
-            onClick={() => !savingCat && setCatModalOpen(false)}
+            onClick={() => !savingCat && !catActionBusyId && setCatModalOpen(false)}
           />
-          <div className="relative z-10 w-full max-w-sm rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-xl space-y-4">
-            <h2 className="text-base font-semibold text-[#111111]">
-              Tambah Kategori Produk
-            </h2>
-            <form onSubmit={handleCreateCategory} className="space-y-4">
+          <div className="relative z-10 w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-[#111111]">
+                Kelola Kategori Produk
+              </h2>
+              <button
+                type="button"
+                onClick={() =>
+                  !savingCat && !catActionBusyId && setCatModalOpen(false)
+                }
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#EAEAE8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCategory} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                  Nama Kategori
+                  Tambah Kategori Baru
                 </label>
-                <Input
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                  placeholder="Contoh: Ayam Kampung, Bumbu Dapur"
-                  required
-                  disabled={savingCat}
-                />
-              </div>
-
-              {catError && (
-                <p className="text-xs text-[#991B1B]">{catError}</p>
-              )}
-
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setCatModalOpen(false)}
-                  disabled={savingCat}
-                >
-                  Batal
-                </Button>
-                <Button type="submit" disabled={savingCat || !newCatName.trim()}>
-                  {savingCat ? 'Menyimpan...' : 'Tambah'}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    placeholder="Contoh: Ayam Kampung, Bumbu Dapur"
+                    disabled={savingCat}
+                  />
+                  <Button
+                    type="submit"
+                    disabled={savingCat || !newCatName.trim()}
+                    className="shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                    {savingCat ? 'Menyimpan...' : 'Tambah'}
+                  </Button>
+                </div>
               </div>
             </form>
+
+            {catNotice && (
+              <p className="rounded-xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-3 py-2 text-xs text-[#166534]">
+                {catNotice}
+              </p>
+            )}
+
+            {catError && (
+              <p className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+                {catError}
+              </p>
+            )}
+
+            <div className="border-t border-[#EAEAE8] pt-3 space-y-2">
+              <p className="text-xs font-medium text-[#6B6B68]">
+                Daftar Kategori ({meta.categories.length})
+              </p>
+              {meta.categories.length === 0 ? (
+                <p className="text-xs text-[#9A9A95] py-3 text-center">
+                  Belum ada kategori aktif.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#EAEAE8] rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9]">
+                  {meta.categories.map((cat) => {
+                    const isEditing = editingCatId === cat.id;
+                    const isConfirmDelete = confirmDeleteCatId === cat.id;
+                    const isBusy = catActionBusyId === cat.id;
+                    return (
+                      <div
+                        key={cat.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2.5"
+                      >
+                        {isEditing ? (
+                          <div className="flex flex-1 items-center gap-1.5">
+                            <Input
+                              value={editingCatName}
+                              onChange={(e) => setEditingCatName(e.target.value)}
+                              className="h-8 text-xs bg-white"
+                              disabled={isBusy}
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => void handleUpdateCategory(cat.id)}
+                              disabled={isBusy || !editingCatName.trim()}
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setEditingCatId(null);
+                                setEditingCatName('');
+                              }}
+                              disabled={isBusy}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="text-xs font-medium text-[#111111] truncate">
+                              {cat.name}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isConfirmDelete ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() =>
+                                      void handleDeleteCategory(cat.id)
+                                    }
+                                    disabled={isBusy}
+                                    className="h-7 px-2 text-[11px] bg-[#991B1B] hover:bg-[#7F1D1D] text-white"
+                                  >
+                                    {isBusy ? 'Menghapus...' : 'Ya, Hapus'}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setConfirmDeleteCatId(null)}
+                                    disabled={isBusy}
+                                    className="h-7 px-2 text-[11px]"
+                                  >
+                                    Batal
+                                  </Button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCatError(null);
+                                      setCatNotice(null);
+                                      setConfirmDeleteCatId(null);
+                                      setEditingCatId(cat.id);
+                                      setEditingCatName(cat.name);
+                                    }}
+                                    title="Ubah nama kategori"
+                                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#EAEAE8] bg-white text-[#6B6B68] hover:text-[#111111]"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCatError(null);
+                                      setCatNotice(null);
+                                      setEditingCatId(null);
+                                      setConfirmDeleteCatId(cat.id);
+                                    }}
+                                    title="Hapus kategori"
+                                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#FECACA] bg-white text-[#991B1B] hover:bg-[#FEF2F2]"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="text-[11px] text-[#9A9A95]">
+                Kategori yang masih dipakai produk aktif tidak dapat dihapus sebelum produk dipindahkan.
+              </p>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCatModalOpen(false)}
+                disabled={savingCat || Boolean(catActionBusyId)}
+              >
+                Tutup
+              </Button>
+            </div>
           </div>
         </div>
       )}

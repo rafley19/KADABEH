@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
   AlertCircle,
+  Building2,
   Check,
   ClipboardList,
   Loader2,
@@ -52,7 +53,15 @@ interface CashClosingData {
   }>;
 }
 
+interface BranchOption {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export default function OwnerCashClosingPage() {
+  const [branches, setBranches] = React.useState<BranchOption[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = React.useState('');
   const [data, setData] = React.useState<CashClosingData | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -62,13 +71,27 @@ export default function OwnerCashClosingPage() {
   const [notes, setNotes] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
 
-  const loadData = React.useCallback(async () => {
+  const loadData = React.useCallback(async (branchIdOverride?: string) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await apiFetch<CashClosingData>(
-        '/api/internal/owner/cash-closing'
-      );
+      const targetBranch = branchIdOverride ?? selectedBranchId;
+      const closingUrl = targetBranch
+        ? `/api/internal/owner/cash-closing?branchId=${encodeURIComponent(targetBranch)}`
+        : '/api/internal/owner/cash-closing';
+      const [branchRes, res] = await Promise.all([
+        apiFetch<{
+          activeBranchId: string;
+          branches: BranchOption[];
+        }>('/api/internal/owner/active-branch'),
+        apiFetch<CashClosingData>(closingUrl),
+      ]);
+      if (branchRes.branches) {
+        setBranches(branchRes.branches);
+      }
+      if (!targetBranch && (res.branchId || branchRes.activeBranchId)) {
+        setSelectedBranchId(res.branchId || branchRes.activeBranchId);
+      }
       setData(res);
       setActualCash(
         String(Math.max(0, Math.round(Number(res.preview.expectedCashIdr))))
@@ -82,11 +105,40 @@ export default function OwnerCashClosingPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedBranchId]);
 
   React.useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ branchId?: string }>).detail;
+      if (detail?.branchId) {
+        setSelectedBranchId(detail.branchId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, []);
+
+  const handleSelectBranch = async (nextBranchId: string) => {
+    setSelectedBranchId(nextBranchId);
+    try {
+      await apiFetch('/api/internal/owner/active-branch', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: nextBranchId }),
+      });
+      window.dispatchEvent(
+        new CustomEvent('owner-branch-changed', {
+          detail: { branchId: nextBranchId },
+        })
+      );
+    } catch {
+      // Tetap gunakan pilihan cabang di halaman ini
+    }
+  };
 
   const variancePreview = React.useMemo(() => {
     if (!data) return 0;
@@ -126,14 +178,33 @@ export default function OwnerCashClosingPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#6B6B68]">
-          Rekonsiliasi Laci Kasir Harian
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
-          Penutupan{' '}
-          <span className="font-bold">Kas</span>
-        </h1>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#6B6B68]">
+            Rekonsiliasi Laci Kasir Harian
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
+            Penutupan{' '}
+            <span className="font-bold">Kas</span>
+          </h1>
+        </div>
+        {branches.length > 0 && (
+          <div className="flex items-center gap-2 rounded-full border border-[#EAEAE8] bg-white px-3.5 py-2 self-start sm:self-auto">
+            <Building2 className="h-4 w-4 text-[#6B6B68] shrink-0" />
+            <select
+              value={selectedBranchId}
+              onChange={(e) => void handleSelectBranch(e.target.value)}
+              aria-label="Pilih cabang penutupan kas"
+              className="bg-transparent text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {errorMsg && (

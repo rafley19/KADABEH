@@ -9,10 +9,12 @@ import {
   Mail,
   ShieldCheck,
   User,
+  UserPlus,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
 import {
   Card,
   CardContent,
@@ -30,6 +32,44 @@ export default function OwnerSettingsPage() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
 
+  // Secondary Owner accounts sharing Owner PIN
+  const [ownerAccounts, setOwnerAccounts] = React.useState<
+    Array<{
+      id: string;
+      fullName: string;
+      email: string | null;
+      isActive: boolean;
+      createdAt: string;
+    }>
+  >([]);
+  const [newOwnerName, setNewOwnerName] = React.useState('');
+  const [newOwnerEmail, setNewOwnerEmail] = React.useState('');
+  const [newOwnerPwd, setNewOwnerPwd] = React.useState('');
+  const [creatingOwner, setCreatingOwner] = React.useState(false);
+  const [ownerCreateError, setOwnerCreateError] = React.useState<string | null>(
+    null
+  );
+  const [ownerCreateSuccess, setOwnerCreateSuccess] = React.useState<
+    string | null
+  >(null);
+
+  const loadAccounts = React.useCallback(async () => {
+    try {
+      const res = await apiFetch<{
+        accounts: Array<{
+          id: string;
+          fullName: string;
+          email: string | null;
+          isActive: boolean;
+          createdAt: string;
+        }>;
+      }>('/api/internal/owner/accounts');
+      setOwnerAccounts(res.accounts || []);
+    } catch {
+      // Non-blocking fallback
+    }
+  }, []);
+
   React.useEffect(() => {
     let active = true;
     (async () => {
@@ -44,10 +84,54 @@ export default function OwnerSettingsPage() {
         // Non-blocking fallback
       }
     })();
+    void loadAccounts();
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAccounts]);
+
+  const handleCreateOwnerAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingOwner) return;
+    setOwnerCreateError(null);
+    setOwnerCreateSuccess(null);
+
+    if (!newOwnerName.trim() || !newOwnerEmail.trim() || newOwnerPwd.length < 8) {
+      setOwnerCreateError(
+        'Nama, Email, dan Password (minimal 8 karakter) wajib diisi.'
+      );
+      return;
+    }
+
+    setCreatingOwner(true);
+    try {
+      const res = await apiFetch<{
+        account: { fullName: string; email: string };
+      }>('/api/internal/owner/accounts', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: newOwnerName.trim(),
+          email: newOwnerEmail.trim(),
+          password: newOwnerPwd,
+        }),
+      });
+      setNewOwnerName('');
+      setNewOwnerEmail('');
+      setNewOwnerPwd('');
+      setOwnerCreateSuccess(
+        `Akun Owner "${res.account.fullName}" (${res.account.email}) berhasil dibuat dan otomatis memakai PIN Owner yang sama.`
+      );
+      await loadAccounts();
+    } catch (err) {
+      setOwnerCreateError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menambahkan akun Owner baru.'
+      );
+    } finally {
+      setCreatingOwner(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,6 +278,112 @@ export default function OwnerSettingsPage() {
 
             <Button type="submit" disabled={saving}>
               {saving ? 'Menyimpan...' : 'Simpan Pengaturan Owner'}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <UserPlus className="h-4 w-4" />
+            Akun Owner Tambahan (PIN Owner Bersama)
+          </CardTitle>
+          <CardDescription>
+            Tambahkan akun Owner lain dengan email &amp; password masing-masing.
+            Semua akun Owner berbagi PIN Owner yang sama di gerbang masuk
+            pertama dan memiliki akses penuh ke seluruh cabang.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          {ownerAccounts.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#6B6B68]">
+                Daftar Akun Owner Terdaftar ({ownerAccounts.length})
+              </p>
+              <div className="divide-y divide-[#EAEAE8] rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3.5">
+                {ownerAccounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="py-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#111111] truncate">
+                        {acc.fullName}
+                      </p>
+                      <p className="text-[#6B6B68] truncate">
+                        {acc.email || '-'}
+                      </p>
+                    </div>
+                    <Badge variant={acc.isActive ? 'success' : 'secondary'}>
+                      {acc.isActive ? 'Aktif' : 'Nonaktif'}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleCreateOwnerAccount} className="space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                  Nama Owner Baru *
+                </label>
+                <Input
+                  value={newOwnerName}
+                  onChange={(e) => setNewOwnerName(e.target.value)}
+                  placeholder="Contoh: Owner 2 / Partner"
+                  required
+                  disabled={creatingOwner}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                  Email Login Owner Baru *
+                </label>
+                <Input
+                  type="email"
+                  value={newOwnerEmail}
+                  onChange={(e) => setNewOwnerEmail(e.target.value)}
+                  placeholder="owner2@gmail.com"
+                  required
+                  disabled={creatingOwner}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                Password Login (minimal 8 karakter) *
+              </label>
+              <Input
+                type="password"
+                value={newOwnerPwd}
+                onChange={(e) => setNewOwnerPwd(e.target.value)}
+                placeholder="Minimal 8 karakter"
+                required
+                disabled={creatingOwner}
+              />
+            </div>
+
+            {ownerCreateError && (
+              <div className="flex items-start gap-2 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{ownerCreateError}</span>
+              </div>
+            )}
+
+            {ownerCreateSuccess && (
+              <div className="flex items-start gap-2 rounded-2xl border border-[#DCFCE7] bg-[#ECFDF3] px-3.5 py-2.5 text-xs text-[#166534]">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{ownerCreateSuccess}</span>
+              </div>
+            )}
+
+            <Button type="submit" variant="outline" disabled={creatingOwner}>
+              <UserPlus className="h-4 w-4" />
+              {creatingOwner ? 'Menambahkan...' : 'Tambah Akun Owner'}
             </Button>
           </form>
         </CardContent>

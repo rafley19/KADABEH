@@ -1,5 +1,6 @@
 import { requireAuthSession } from '@/lib/permissions/rbac';
 import { getCatalogMeta, listProductsForCashier } from '@/server/services/catalog.service';
+import { getReceiptSettingsForOwner } from '@/server/services/management.service';
 import { ForbiddenError } from '@/lib/utils/errors';
 import { handleApiError, okResponse } from '@/lib/utils/api-response';
 
@@ -10,15 +11,12 @@ export async function GET(request: Request) {
     const session = await requireAuthSession();
     const url = new URL(request.url);
     const requestedBranchId = url.searchParams.get('branchId');
+    const meta = await getCatalogMeta();
 
     let targetBranchId: string | null = null;
     if (session.sessionKind === 'owner_full') {
-      if (requestedBranchId) {
-        targetBranchId = requestedBranchId;
-      } else {
-        const meta = await getCatalogMeta();
-        targetBranchId = meta.branches[0]?.id ?? null;
-      }
+      targetBranchId =
+        requestedBranchId || session.branchId || meta.branches[0]?.id || null;
     } else {
       targetBranchId = session.branchId;
     }
@@ -27,13 +25,18 @@ export async function GET(request: Request) {
       throw new ForbiddenError('Cabang operasional tidak ditemukan.');
     }
 
-    const [catalog, meta] = await Promise.all([
+    const [catalog, receiptData] = await Promise.all([
       listProductsForCashier(targetBranchId),
-      getCatalogMeta(),
+      getReceiptSettingsForOwner(targetBranchId),
     ]);
+
+    const activeBranch = meta.branches.find((b) => b.id === targetBranchId) ?? null;
 
     return okResponse({
       branchId: catalog.branchId,
+      branchName: activeBranch?.name ?? receiptData.branchName,
+      branches: session.sessionKind === 'owner_full' ? meta.branches : [],
+      receiptStore: receiptData.settings,
       products: catalog.products,
       categories: meta.categories,
     });
