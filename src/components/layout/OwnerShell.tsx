@@ -102,6 +102,59 @@ export function OwnerShell({
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [loggingOut, setLoggingOut] = React.useState(false);
+  const [branches, setBranches] = React.useState<
+    Array<{ id: string; code: string; name: string }>
+  >([]);
+  const [activeBranchId, setActiveBranchId] = React.useState<string>(
+    session.branchId || ''
+  );
+  const [switchingBranch, setSwitchingBranch] = React.useState(false);
+
+  React.useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await apiFetch<{
+          activeBranchId: string | null;
+          branches: Array<{ id: string; code: string; name: string }>;
+        }>('/api/internal/owner/active-branch');
+        if (!active) return;
+        setBranches(res.branches || []);
+        if (res.activeBranchId) {
+          setActiveBranchId(res.activeBranchId);
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSwitchBranch = async (nextBranchId: string) => {
+    if (!nextBranchId || switchingBranch) return;
+    setSwitchingBranch(true);
+    setActiveBranchId(nextBranchId);
+    try {
+      await apiFetch('/api/internal/owner/active-branch', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: nextBranchId }),
+      });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('owner-branch-changed', {
+            detail: { branchId: nextBranchId },
+          })
+        );
+      }
+      router.refresh();
+    } catch {
+      // Revert visual selection on failure
+    } finally {
+      setSwitchingBranch(false);
+    }
+  };
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -124,6 +177,27 @@ export function OwnerShell({
           KANDANG AYAM{' '}
           <span className="font-bold">BABEH</span>
         </p>
+
+        {branches.length > 0 && (
+          <div className="mt-3">
+            <label className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#6B6B68] mb-1">
+              Cabang Aktif
+            </label>
+            <select
+              value={activeBranchId}
+              onChange={(e) => void handleSwitchBranch(e.target.value)}
+              disabled={switchingBranch}
+              aria-label="Pilih cabang aktif Owner"
+              className="h-9 w-full rounded-xl border border-[#EAEAE8] bg-[#FAFAF9] px-2.5 text-xs font-semibold text-[#111111] focus:border-[#111111] focus:bg-white focus:outline-none"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">

@@ -39,6 +39,29 @@ interface CategoryItem {
   slug: string;
 }
 
+interface DiscountOption {
+  id: string;
+  name: string;
+  code: string;
+  discountType: 'fixed' | 'percentage';
+  value: string;
+  maxUses: number | null;
+  usedCount: number;
+}
+
+interface BranchOption {
+  id: string;
+  code: string;
+  name: string;
+  address: string;
+}
+
+interface ReceiptStorePreview {
+  businessName: string;
+  address: string;
+  phone: string;
+}
+
 interface CartItem {
   key: string; // productId:unitId
   productId: string;
@@ -77,7 +100,15 @@ export function PosTerminal({
 }) {
   const [products, setProducts] = React.useState<CashierProductView[]>([]);
   const [categories, setCategories] = React.useState<CategoryItem[]>([]);
+  const [availableDiscounts, setAvailableDiscounts] = React.useState<
+    DiscountOption[]
+  >([]);
+  const [branches, setBranches] = React.useState<BranchOption[]>([]);
   const [branchId, setBranchId] = React.useState<string | null>(null);
+  const [activeBranchName, setActiveBranchName] =
+    React.useState<string>(branchName);
+  const [receiptStore, setReceiptStore] =
+    React.useState<ReceiptStorePreview | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
 
@@ -108,32 +139,65 @@ export function PosTerminal({
     isReprint: boolean;
   } | null>(null);
 
-  const loadCatalog = React.useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const res = await apiFetch<{
-        branchId: string;
-        products: CashierProductView[];
-        categories: CategoryItem[];
-      }>('/api/internal/cashier/products');
-      setBranchId(res.branchId);
-      setProducts(res.products || []);
-      setCategories(res.categories || []);
-    } catch (err) {
-      setLoadError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Gagal memuat katalog produk kasir.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadCatalog = React.useCallback(
+    async (explicitBranchId?: string | null) => {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const qs = explicitBranchId
+          ? `?branchId=${encodeURIComponent(explicitBranchId)}`
+          : '';
+        const [res, discRes] = await Promise.all([
+          apiFetch<{
+            branchId: string;
+            branchName?: string;
+            branches?: BranchOption[];
+            receiptStore?: ReceiptStorePreview;
+            products: CashierProductView[];
+            categories: CategoryItem[];
+          }>(`/api/internal/cashier/products${qs}`),
+          apiFetch<{ discounts: DiscountOption[] }>(
+            '/api/internal/cashier/discounts'
+          ).catch(() => ({ discounts: [] })),
+        ]);
+        setBranchId(res.branchId);
+        if (res.branchName) setActiveBranchName(res.branchName);
+        if (res.branches && res.branches.length > 0) setBranches(res.branches);
+        if (res.receiptStore) setReceiptStore(res.receiptStore);
+        setProducts(res.products || []);
+        setCategories(res.categories || []);
+        setAvailableDiscounts(discRes.discounts || []);
+      } catch (err) {
+        setLoadError(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Gagal memuat katalog produk kasir.'
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   React.useEffect(() => {
     void loadCatalog();
   }, [loadCatalog]);
+
+  React.useEffect(() => {
+    if (!isOwnerPanel) return;
+    const onBranchChanged = (ev: Event) => {
+      const nextId = (ev as CustomEvent<{ branchId?: string }>).detail
+        ?.branchId;
+      if (nextId) {
+        setCart([]);
+        void loadCatalog(nextId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, [isOwnerPanel, loadCatalog]);
 
   const getSelectedOption = (prod: CashierProductView): ProductSaleOption | null => {
     if (!prod.saleOptions.length) return null;
@@ -234,14 +298,38 @@ export function PosTerminal({
     }, new Decimal(0));
   }, [cart]);
 
+  const selectedDiscount = React.useMemo(() => {
+    const code = discountCode.trim().toUpperCase();
+    if (!code) return null;
+    return availableDiscounts.find((d) => d.code.toUpperCase() === code) ?? null;
+  }, [availableDiscounts, discountCode]);
+
+  const discountAmountDec = React.useMemo(() => {
+    if (!selectedDiscount || subtotalDec.lte(0)) return new Decimal(0);
+    let amt =
+      selectedDiscount.discountType === 'percentage'
+        ? subtotalDec
+            .times(new Decimal(selectedDiscount.value || 0))
+            .div(100)
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+        : new Decimal(selectedDiscount.value || 0);
+    if (amt.gt(subtotalDec)) amt = subtotalDec;
+    return amt;
+  }, [selectedDiscount, subtotalDec]);
+
+  const finalTotalDec = React.useMemo(() => {
+    const total = subtotalDec.minus(discountAmountDec);
+    return total.lt(0) ? new Decimal(0) : total.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  }, [subtotalDec, discountAmountDec]);
+
   const cashReceivedDec = React.useMemo(() => {
     const clean = cashReceived.replace(/[^\d]/g, '');
     return new Decimal(clean || 0);
   }, [cashReceived]);
 
   const changeDec = React.useMemo(() => {
-    return cashReceivedDec.minus(subtotalDec);
-  }, [cashReceivedDec, subtotalDec]);
+    return cashReceivedDec.minus(finalTotalDec);
+  }, [cashReceivedDec, finalTotalDec]);
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -268,7 +356,7 @@ export function PosTerminal({
     }
 
     if (paymentMethod === 'cash') {
-      if (cashReceivedDec.lt(subtotalDec)) {
+      if (cashReceivedDec.lt(finalTotalDec)) {
         setCheckoutError(
           'Nominal uang tunai yang diterima masih kurang dari total belanja.'
         );
@@ -294,7 +382,7 @@ export function PosTerminal({
             amountReceivedIdr:
               paymentMethod === 'cash'
                 ? cashReceivedDec.toFixed(2)
-                : subtotalDec.toFixed(2),
+                : finalTotalDec.toFixed(2),
             discountCode: discountCode.trim() || undefined,
             notes: notes.trim() || undefined,
           }),
@@ -303,7 +391,7 @@ export function PosTerminal({
 
       clearCart();
       setReceiptModal({ data: receipt, isReprint: false });
-      void loadCatalog();
+      void loadCatalog(branchId);
     } catch (err) {
       setCheckoutError(
         err instanceof ApiClientError
@@ -353,11 +441,40 @@ export function PosTerminal({
           </h1>
           <p className="text-xs sm:text-sm text-[#6B6B68] mt-0.5">
             Halo, <strong className="text-[#111111]">{picName}</strong> •{' '}
-            {branchName}. Pilih item untuk mulai transaksi.
+            <strong className="text-[#111111]">{activeBranchName}</strong>.
+            Pilih item untuk mulai transaksi.
           </p>
         </div>
 
-        <Button
+        <div className="flex flex-wrap items-center gap-2">
+          {isOwnerPanel && branches.length > 0 && (
+            <select
+              value={branchId || ''}
+              onChange={async (e) => {
+                const nextId = e.target.value;
+                if (!nextId) return;
+                setCart([]);
+                try {
+                  await apiFetch('/api/internal/owner/active-branch', {
+                    method: 'PATCH',
+                    body: JSON.stringify({ branchId: nextId }),
+                  });
+                } catch {
+                  // Non-blocking
+                }
+                void loadCatalog(nextId);
+              }}
+              aria-label="Pilih cabang operasional Kasir"
+              className="h-9 rounded-full border border-[#EAEAE8] bg-white px-3 text-xs font-semibold text-[#111111]"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  Cabang: {b.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button
           type="button"
           variant="outline"
           size="sm"
@@ -577,11 +694,21 @@ export function PosTerminal({
           <div className="rounded-3xl border border-[#EAEAE8] bg-white p-5 shadow-[0_2px_10px_rgba(17,17,17,0.03)] space-y-3">
             <div className="text-center pb-3 border-b border-dashed border-[#EAEAE8]">
               <p className="text-sm font-bold tracking-wide text-[#111111] uppercase">
-                KANDANG AYAM BABEH
+                {receiptStore?.businessName || 'KANDANG AYAM BABEH'}
               </p>
               <p className="font-semibold text-xs text-[#6B6B68]">
-                {branchName}
+                {activeBranchName}
               </p>
+              {receiptStore?.address && (
+                <p className="text-[10px] text-[#9A9A95] mt-0.5">
+                  {receiptStore.address}
+                </p>
+              )}
+              {receiptStore?.phone && (
+                <p className="text-[10px] text-[#9A9A95] tabular-nums">
+                  Telp: {receiptStore.phone}
+                </p>
+              )}
               <p className="text-[10px] text-[#9A9A95] tabular-nums mt-1">
                 {nowWibPreview} WIB • PIC: {picName}
               </p>
@@ -714,6 +841,23 @@ export function PosTerminal({
                 })}
               </div>
             )}
+
+            {cart.length > 0 && selectedDiscount && discountAmountDec.gt(0) && (
+              <div className="pt-2.5 border-t border-dashed border-[#EAEAE8] space-y-1 text-xs tabular-nums">
+                <div className="flex justify-between text-[#6B6B68]">
+                  <span>Subtotal</span>
+                  <span>{formatRupiah(subtotalDec.toFixed(2))}</span>
+                </div>
+                <div className="flex justify-between font-medium text-[#166534]">
+                  <span>Diskon ({selectedDiscount.code})</span>
+                  <span>-{formatRupiah(discountAmountDec.toFixed(2))}</span>
+                </div>
+                <div className="flex justify-between font-bold text-[#111111] pt-0.5">
+                  <span>Total Akhir</span>
+                  <span>{formatRupiah(finalTotalDec.toFixed(2))}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Invoice & Payment Checkout Card */}
@@ -742,13 +886,29 @@ export function PosTerminal({
             </div>
 
             {/* Total Display */}
-            <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 flex items-baseline justify-between">
-              <span className="text-xs font-medium text-[#6B6B68]">
-                Total Tagihan
-              </span>
-              <span className="text-2xl font-bold text-[#111111] tabular-nums">
-                {formatRupiah(subtotalDec.toFixed(2))}
-              </span>
+            <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-1.5">
+              {selectedDiscount && discountAmountDec.gt(0) && (
+                <div className="space-y-1 border-b border-dashed border-[#EAEAE8] pb-2 text-xs tabular-nums">
+                  <div className="flex justify-between text-[#6B6B68]">
+                    <span>Subtotal</span>
+                    <span>{formatRupiah(subtotalDec.toFixed(2))}</span>
+                  </div>
+                  <div className="flex justify-between font-medium text-[#166534]">
+                    <span>Potongan ({selectedDiscount.code})</span>
+                    <span>-{formatRupiah(discountAmountDec.toFixed(2))}</span>
+                  </div>
+                </div>
+              )}
+              <div className="flex items-baseline justify-between">
+                <span className="text-xs font-medium text-[#6B6B68]">
+                  {selectedDiscount && discountAmountDec.gt(0)
+                    ? 'Total Setelah Diskon'
+                    : 'Total Tagihan'}
+                </span>
+                <span className="text-2xl font-bold text-[#111111] tabular-nums">
+                  {formatRupiah(finalTotalDec.toFixed(2))}
+                </span>
+              </div>
             </div>
 
             {/* Payment Method Selector */}
@@ -802,14 +962,14 @@ export function PosTerminal({
                   onChange={(e) =>
                     setCashReceived(parseThousandsDigits(e.target.value))
                   }
-                  placeholder={formatThousandsId(subtotalDec.toFixed(0))}
+                  placeholder={formatThousandsId(finalTotalDec.toFixed(0))}
                   className="text-base font-bold tabular-nums"
                   disabled={submitting}
                 />
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setCashReceived(subtotalDec.toFixed(0))}
+                    onClick={() => setCashReceived(finalTotalDec.toFixed(0))}
                     className="rounded-full border border-[#EAEAE8] bg-[#F5F5F4] px-2.5 py-1 text-[11px] font-medium text-[#111111] hover:bg-[#EAEAE8]"
                   >
                     Uang Pas
@@ -858,19 +1018,36 @@ export function PosTerminal({
               </div>
             )}
 
-            {/* Optional Discount Code & Notes */}
-            <div className="grid grid-cols-2 gap-2">
-              <Input
-                value={discountCode}
-                onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
-                placeholder="Kode diskon (opsional)"
-                className="h-9 text-xs rounded-xl"
-                disabled={submitting}
-              />
+            {/* Integrated Discount Dropdown & Notes */}
+            <div className="space-y-2">
+              <div>
+                <label className="block text-[11px] font-medium text-[#6B6B68] mb-1">
+                  Pilihan Diskon
+                </label>
+                <select
+                  value={discountCode}
+                  onChange={(e) => setDiscountCode(e.target.value)}
+                  disabled={submitting}
+                  className="h-9 w-full rounded-xl border border-[#EAEAE8] bg-[#FAFAF9] px-3 text-xs text-[#111111] focus:border-[#111111] focus:bg-white focus:outline-none"
+                >
+                  <option value="">Tidak pakai diskon</option>
+                  {availableDiscounts.map((d) => {
+                    const promoLabel =
+                      d.discountType === 'percentage'
+                        ? `${Number(d.value)}%`
+                        : formatRupiah(d.value);
+                    return (
+                      <option key={d.id} value={d.code}>
+                        {d.code} — {d.name} (-{promoLabel})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
               <Input
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Catatan (opsional)"
+                placeholder="Catatan transaksi (opsional)"
                 className="h-9 text-xs rounded-xl"
                 disabled={submitting}
               />
