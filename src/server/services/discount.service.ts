@@ -61,6 +61,8 @@ export async function listAvailableDiscountsForCashier() {
       usedCount: d.usedCount,
     }));
 }
+
+export async function createDiscount(input: {
   name: string;
   code: string;
   discountType: 'fixed' | 'percentage';
