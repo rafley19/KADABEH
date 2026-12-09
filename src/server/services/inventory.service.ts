@@ -17,6 +17,59 @@ import {
 } from '@/lib/utils/errors';
 import { logAudit } from './audit.service';
 
+/**
+ * Ensures every non-archived product has an inventory row in the target branch.
+ * Safely backfills missing rows (e.g., when a new branch was created) without touching existing quantities.
+ */
+export async function ensureBranchInventoryRows(branchId: string): Promise<void> {
+  const db = getDb();
+  const [allProds, existingBranchInv, sampleInv] = await Promise.all([
+    db
+      .select({ id: products.id })
+      .from(products)
+      .where(isNull(products.archivedAt)),
+    db
+      .select({ productId: inventory.productId })
+      .from(inventory)
+      .where(eq(inventory.branchId, branchId)),
+    db
+      .select({
+        productId: inventory.productId,
+        wacCost: inventory.wacCostPerBaseUnitIdr,
+        lowThresh: inventory.lowStockThresholdBase,
+      })
+      .from(inventory),
+  ]);
+
+  const existingSet = new Set(existingBranchInv.map((r) => r.productId));
+  const missing = allProds.filter((p) => !existingSet.has(p.id));
+  if (missing.length === 0) return;
+
+  const defaultsMap = new Map<string, { wacCost: string; lowThresh: string }>();
+  for (const row of sampleInv) {
+    if (!defaultsMap.has(row.productId)) {
+      defaultsMap.set(row.productId, {
+        wacCost: row.wacCost,
+        lowThresh: row.lowThresh,
+      });
+    }
+  }
+
+  for (const prod of missing) {
+    const def = defaultsMap.get(prod.id);
+    await db
+      .insert(inventory)
+      .values({
+        branchId,
+        productId: prod.id,
+        qtyOnHandBase: '0.0000',
+        wacCostPerBaseUnitIdr: def?.wacCost ?? '0.0000',
+        lowStockThresholdBase: def?.lowThresh ?? '5.0000',
+      })
+      .onConflictDoNothing();
+  }
+}
+
 async function resolveBranch(requestedBranchId?: string | null) {
   const db = getDb();
   if (requestedBranchId) {
@@ -43,8 +96,18 @@ export async function getInventoryOverviewForOwner(requestedBranchId?: string | 
   await ensureDatabaseBootstrapped();
   const db = getDb();
   const branch = await resolveBranch(requestedBranchId);
+  await ensureBranchInventoryRows(branch.id);
 
-  const [items, movements] = await Promise.all([
+  const [branchesList, items, movements] = await Promise.all([
+    db
+      .select({
+        id: branches.id,
+        code: branches.code,
+        name: branches.name,
+      })
+      .from(branches)
+      .where(eq(branches.isActive, true))
+      .orderBy(asc(branches.createdAt)),
     db
       .select({
         inventoryId: inventory.id,
@@ -91,6 +154,7 @@ export async function getInventoryOverviewForOwner(requestedBranchId?: string | 
   ]);
 
   return {
+    branches: branchesList,
     branch: {
       id: branch.id,
       code: branch.code,
@@ -193,6 +257,7 @@ export async function adjustInventoryStock(input: {
   await ensureDatabaseBootstrapped();
   const db = getDb();
   const branch = await resolveBranch(input.branchId);
+  await ensureBranchInventoryRows(branch.id);
 
   const qtyInput = new Decimal(input.quantityBase || 0);
   if (input.mode === 'set') {

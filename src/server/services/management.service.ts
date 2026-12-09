@@ -22,6 +22,7 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { logAudit } from './audit.service';
+import { ensureBranchInventoryRows } from './inventory.service';
 
 // ============================================================================
 // EMPLOYEES & PICs
@@ -588,6 +589,8 @@ export async function createBranch(input: {
     return b;
   });
 
+  await ensureBranchInventoryRows(created.id);
+
   return created;
 }
 
@@ -875,6 +878,155 @@ export async function getOwnerSecurityProfile(ownerUserId: string) {
   return owner;
 }
 
+export async function listOwnerAccounts() {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+  const rows = await db
+    .select({
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+      isActive: users.isActive,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .where(eq(users.role, 'owner'))
+    .orderBy(asc(users.createdAt));
+
+  return rows.map((r) => ({
+    ...r,
+    createdAt: r.createdAt.toISOString(),
+  }));
+}
+
+export async function createSecondaryOwnerAccount(input: {
+  fullName: string;
+  email: string;
+  password: string;
+  actorUserId: string | null;
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const fullName = input.fullName.trim();
+  const email = input.email.trim().toLowerCase();
+  if (fullName.length < 2) {
+    throw new ValidationError('Nama Owner minimal 2 karakter.');
+  }
+  if (!email) {
+    throw new ValidationError('Email Owner wajib diisi.');
+  }
+  if (input.password.length < 8) {
+    throw new ValidationError('Password Owner minimal 8 karakter.');
+  }
+
+  const [taken] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+  if (taken) {
+    throw new ConflictError('EMAIL_EXISTS', `Email "${email}" sudah terdaftar.`);
+  }
+
+  const [firstBranch] = await db
+    .select()
+    .from(branches)
+    .where(eq(branches.isActive, true))
+    .orderBy(asc(branches.createdAt))
+    .limit(1);
+
+  const passwordHash = await hashSecret(input.password);
+  const created = await db.transaction(async (tx) => {
+    const [newUser] = await tx
+      .insert(users)
+      .values({
+        fullName,
+        email,
+        passwordHash,
+        role: 'owner',
+        isActive: true,
+      })
+      .returning();
+
+    if (firstBranch) {
+      await tx
+        .insert(userBranchAssignments)
+        .values({
+          userId: newUser.id,
+          branchId: firstBranch.id,
+          isPrimary: true,
+          isActive: true,
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(employeeProfiles)
+        .values({
+          userId: newUser.id,
+          branchId: firstBranch.id,
+          displayName: `${fullName} (Owner)`,
+          phone: firstBranch.phone,
+          notes: 'Akun Owner (PIN bersama Owner)',
+          isActive: true,
+        })
+        .onConflictDoNothing();
+    }
+
+    await logAudit(
+      {
+        actorUserId: input.actorUserId,
+        action: 'SECONDARY_OWNER_CREATED',
+        entityType: 'user',
+        entityId: newUser.id,
+        afterJson: { fullName: newUser.fullName, email: newUser.email },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+
+    return newUser;
+  });
+
+  return {
+    id: created.id,
+    fullName: created.fullName,
+    email: created.email,
+    isActive: created.isActive,
+    createdAt: created.createdAt.toISOString(),
+  };
+}
+
+export async function setOwnerActiveBranch(input: {
+  authSessionId: string;
+  branchId: string;
+  actorUserId: string | null;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const [branch] = await db
+    .select({
+      id: branches.id,
+      code: branches.code,
+      name: branches.name,
+    })
+    .from(branches)
+    .where(and(eq(branches.id, input.branchId), eq(branches.isActive, true)))
+    .limit(1);
+  if (!branch) {
+    throw new NotFoundError('Cabang tidak ditemukan atau sedang nonaktif.');
+  }
+
+  await db
+    .update(authSessions)
+    .set({ branchId: branch.id })
+    .where(eq(authSessions.id, input.authSessionId));
+
+  return branch;
+}
+
 export async function updateOwnerSecurity(input: {
   ownerUserId: string;
   fullName?: string;
@@ -1006,29 +1158,83 @@ export async function updateOwnerSecurity(input: {
 }
 
 // ============================================================================
-// RECEIPT SETTINGS
+// RECEIPT SETTINGS (PER BRANCH)
 // ============================================================================
 
-export async function getReceiptSettingsForOwner() {
+export async function getReceiptSettingsForOwner(
+  requestedBranchId?: string | null
+) {
   await ensureDatabaseBootstrapped();
   const db = getDb();
-  const [row] = await db.select().from(receiptSettings).limit(1);
-  return (
-    row ?? {
-      id: '',
+
+  const branchRows = await db
+    .select({
+      id: branches.id,
+      code: branches.code,
+      name: branches.name,
+      address: branches.address,
+      phone: branches.phone,
+    })
+    .from(branches)
+    .where(eq(branches.isActive, true))
+    .orderBy(asc(branches.createdAt));
+
+  const targetBranch =
+    (requestedBranchId
+      ? branchRows.find((b) => b.id === requestedBranchId)
+      : undefined) ?? branchRows[0];
+
+  if (!targetBranch) {
+    return {
+      branches: [],
       branchId: null,
-      businessName: 'KANDANG AYAM BABEH',
-      logoUrl: '',
-      showLogo: false,
-      address: '',
-      phone: '',
-      footerMessage: 'Terima kasih sudah berbelanja!',
-      paperWidthMm: '58',
-    }
-  );
+      branchName: 'Cabang Utama',
+      settings: {
+        id: '',
+        branchId: null,
+        businessName: 'KANDANG AYAM BABEH',
+        logoUrl: '',
+        showLogo: false,
+        address: '',
+        phone: '',
+        footerMessage: 'Terima kasih sudah berbelanja!',
+        paperWidthMm: '58' as const,
+      },
+    };
+  }
+
+  const [branchSetting] = await db
+    .select()
+    .from(receiptSettings)
+    .where(eq(receiptSettings.branchId, targetBranch.id))
+    .limit(1);
+
+  const [globalFallback] = !branchSetting
+    ? await db.select().from(receiptSettings).limit(1)
+    : [];
+
+  return {
+    branches: branchRows,
+    branchId: targetBranch.id,
+    branchName: targetBranch.name,
+    settings: branchSetting ?? {
+      id: '',
+      branchId: targetBranch.id,
+      businessName: globalFallback?.businessName || 'KANDANG AYAM BABEH',
+      logoUrl: globalFallback?.logoUrl || '',
+      showLogo: globalFallback?.showLogo ?? false,
+      address: targetBranch.address,
+      phone: targetBranch.phone,
+      footerMessage:
+        globalFallback?.footerMessage || 'Terima kasih sudah berbelanja!',
+      paperWidthMm:
+        globalFallback?.paperWidthMm === '80' ? ('80' as const) : ('58' as const),
+    },
+  };
 }
 
 export async function updateReceiptSettingsForOwner(input: {
+  branchId?: string | null;
   businessName: string;
   logoUrl: string;
   showLogo: boolean;
@@ -1041,7 +1247,25 @@ export async function updateReceiptSettingsForOwner(input: {
 }) {
   await ensureDatabaseBootstrapped();
   const db = getDb();
-  const [existing] = await db.select().from(receiptSettings).limit(1);
+
+  let targetBranchId = input.branchId || null;
+  if (!targetBranchId) {
+    const [firstBranch] = await db
+      .select({ id: branches.id })
+      .from(branches)
+      .where(eq(branches.isActive, true))
+      .orderBy(asc(branches.createdAt))
+      .limit(1);
+    targetBranchId = firstBranch?.id ?? null;
+  }
+
+  const [existing] = targetBranchId
+    ? await db
+        .select()
+        .from(receiptSettings)
+        .where(eq(receiptSettings.branchId, targetBranchId))
+        .limit(1)
+    : await db.select().from(receiptSettings).limit(1);
   const now = new Date();
 
   let saved;
@@ -1066,6 +1290,7 @@ export async function updateReceiptSettingsForOwner(input: {
     const [created] = await db
       .insert(receiptSettings)
       .values({
+        branchId: targetBranchId,
         businessName: input.businessName.trim() || 'KANDANG AYAM BABEH',
         logoUrl: input.logoUrl.trim(),
         showLogo: input.showLogo,
@@ -1080,11 +1305,13 @@ export async function updateReceiptSettingsForOwner(input: {
   }
 
   await logAudit({
+    branchId: targetBranchId,
     actorUserId: input.actorUserId,
     action: 'RECEIPT_SETTINGS_UPDATED',
     entityType: 'receipt_settings',
     entityId: saved.id,
     afterJson: {
+      branchId: targetBranchId,
       businessName: saved.businessName,
       paperWidthMm: saved.paperWidthMm,
     },

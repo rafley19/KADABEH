@@ -20,6 +20,7 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { logAudit } from './audit.service';
+import { ensureBranchInventoryRows } from './inventory.service';
 
 export interface ProductSaleOption {
   unitId: string;
@@ -161,6 +162,115 @@ export async function createProductCategory(input: {
   });
 
   return created;
+}
+
+export async function updateProductCategory(input: {
+  categoryId: string;
+  name: string;
+  actorUserId: string | null;
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+  const trimmedName = input.name.trim();
+  if (trimmedName.length < 2) {
+    throw new ValidationError('Nama kategori minimal 2 karakter.');
+  }
+
+  const [existing] = await db
+    .select()
+    .from(productCategories)
+    .where(eq(productCategories.id, input.categoryId))
+    .limit(1);
+  if (!existing) throw new NotFoundError('Kategori produk tidak ditemukan.');
+
+  const nextSlug = slugify(trimmedName);
+  const [dup] = await db
+    .select({ id: productCategories.id })
+    .from(productCategories)
+    .where(
+      and(
+        eq(productCategories.slug, nextSlug),
+        ne(productCategories.id, existing.id)
+      )
+    )
+    .limit(1);
+  if (dup) {
+    throw new ConflictError(
+      'CATEGORY_EXISTS',
+      `Nama kategori "${trimmedName}" sudah digunakan.`
+    );
+  }
+
+  const [updated] = await db
+    .update(productCategories)
+    .set({ name: trimmedName, slug: nextSlug })
+    .where(eq(productCategories.id, existing.id))
+    .returning();
+
+  await logAudit({
+    actorUserId: input.actorUserId,
+    action: 'CATEGORY_UPDATED',
+    entityType: 'product_category',
+    entityId: existing.id,
+    beforeJson: { name: existing.name, slug: existing.slug },
+    afterJson: { name: updated.name, slug: updated.slug },
+    ipAddress: input.ipAddress,
+  });
+
+  return updated;
+}
+
+export async function deleteProductCategory(input: {
+  categoryId: string;
+  actorUserId: string | null;
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const [existing] = await db
+    .select()
+    .from(productCategories)
+    .where(eq(productCategories.id, input.categoryId))
+    .limit(1);
+  if (!existing) throw new NotFoundError('Kategori produk tidak ditemukan.');
+
+  const linkedProducts = await db
+    .select({ id: products.id, archivedAt: products.archivedAt })
+    .from(products)
+    .where(eq(products.categoryId, existing.id));
+
+  const activeLinked = linkedProducts.filter((p) => !p.archivedAt);
+  if (activeLinked.length > 0) {
+    throw new ConflictError(
+      'CATEGORY_IN_USE',
+      `Kategori "${existing.name}" masih dipakai oleh ${activeLinked.length} produk aktif. Pindahkan produk ke kategori lain terlebih dahulu sebelum menghapus.`
+    );
+  }
+
+  if (linkedProducts.length > 0) {
+    // Only archived products reference it -> hide category cleanly to preserve FK integrity
+    await db
+      .update(productCategories)
+      .set({ isActive: false })
+      .where(eq(productCategories.id, existing.id));
+  } else {
+    await db
+      .delete(productCategories)
+      .where(eq(productCategories.id, existing.id));
+  }
+
+  await logAudit({
+    actorUserId: input.actorUserId,
+    action: 'CATEGORY_DELETED',
+    entityType: 'product_category',
+    entityId: existing.id,
+    beforeJson: { name: existing.name, slug: existing.slug },
+    ipAddress: input.ipAddress,
+  });
+
+  return { id: existing.id, name: existing.name, deleted: true };
 }
 
 async function resolveDefaultBranchId(requestedBranchId?: string | null): Promise<string> {
@@ -315,6 +425,7 @@ export async function listProductsForOwner(
   requestedBranchId?: string | null
 ): Promise<{ branchId: string; products: OwnerProductView[] }> {
   const branchId = await resolveDefaultBranchId(requestedBranchId);
+  await ensureBranchInventoryRows(branchId);
   const combined = await loadProductsCombined({ branchId, onlyActive: false });
 
   return {
@@ -593,6 +704,115 @@ export async function createProductWithInitialSetup(input: CreateProductInput) {
   });
 
   return created;
+}
+
+export async function updateProductCategory(input: {
+  categoryId: string;
+  name: string;
+  actorUserId: string | null;
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+  const trimmedName = input.name.trim();
+  if (trimmedName.length < 2) {
+    throw new ValidationError('Nama kategori minimal 2 karakter.');
+  }
+
+  const [existing] = await db
+    .select()
+    .from(productCategories)
+    .where(eq(productCategories.id, input.categoryId))
+    .limit(1);
+  if (!existing) throw new NotFoundError('Kategori produk tidak ditemukan.');
+
+  const nextSlug = slugify(trimmedName);
+  const [dup] = await db
+    .select({ id: productCategories.id })
+    .from(productCategories)
+    .where(
+      and(
+        eq(productCategories.slug, nextSlug),
+        ne(productCategories.id, existing.id)
+      )
+    )
+    .limit(1);
+  if (dup) {
+    throw new ConflictError(
+      'CATEGORY_EXISTS',
+      `Nama kategori "${trimmedName}" sudah digunakan.`
+    );
+  }
+
+  const [updated] = await db
+    .update(productCategories)
+    .set({ name: trimmedName, slug: nextSlug })
+    .where(eq(productCategories.id, existing.id))
+    .returning();
+
+  await logAudit({
+    actorUserId: input.actorUserId,
+    action: 'CATEGORY_UPDATED',
+    entityType: 'product_category',
+    entityId: existing.id,
+    beforeJson: { name: existing.name, slug: existing.slug },
+    afterJson: { name: updated.name, slug: updated.slug },
+    ipAddress: input.ipAddress,
+  });
+
+  return updated;
+}
+
+export async function deleteProductCategory(input: {
+  categoryId: string;
+  actorUserId: string | null;
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const [existing] = await db
+    .select()
+    .from(productCategories)
+    .where(eq(productCategories.id, input.categoryId))
+    .limit(1);
+  if (!existing) throw new NotFoundError('Kategori produk tidak ditemukan.');
+
+  const linkedProducts = await db
+    .select({ id: products.id, archivedAt: products.archivedAt })
+    .from(products)
+    .where(eq(products.categoryId, existing.id));
+
+  const activeLinked = linkedProducts.filter((p) => !p.archivedAt);
+  if (activeLinked.length > 0) {
+    throw new ConflictError(
+      'CATEGORY_IN_USE',
+      `Kategori "${existing.name}" masih dipakai oleh ${activeLinked.length} produk aktif. Pindahkan produk ke kategori lain terlebih dahulu sebelum menghapus.`
+    );
+  }
+
+  if (linkedProducts.length > 0) {
+    // Only archived products reference it -> hide category cleanly to preserve FK integrity
+    await db
+      .update(productCategories)
+      .set({ isActive: false })
+      .where(eq(productCategories.id, existing.id));
+  } else {
+    await db
+      .delete(productCategories)
+      .where(eq(productCategories.id, existing.id));
+  }
+
+  await logAudit({
+    actorUserId: input.actorUserId,
+    action: 'CATEGORY_DELETED',
+    entityType: 'product_category',
+    entityId: existing.id,
+    beforeJson: { name: existing.name, slug: existing.slug },
+    ipAddress: input.ipAddress,
+  });
+
+  return { id: existing.id, name: existing.name, deleted: true };
 }
 
 export async function updateProduct(input: {

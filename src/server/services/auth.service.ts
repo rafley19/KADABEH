@@ -238,7 +238,6 @@ export async function loginOwnerWithCredentials(input: {
     .from(users)
     .where(
       and(
-        eq(users.id, input.challengeOwnerId),
         eq(users.email, normalizedEmail),
         eq(users.role, 'owner'),
         eq(users.isActive, true)
