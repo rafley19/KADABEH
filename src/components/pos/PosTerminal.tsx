@@ -475,16 +475,17 @@ export function PosTerminal({
             </select>
           )}
           <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            setReceiptModal({ data: DUMMY_RECEIPT_PREVIEW, isReprint: false })
-          }
-        >
-          <Printer className="h-3.5 w-3.5" />
-          Uji Struk 58/80mm
-        </Button>
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              setReceiptModal({ data: DUMMY_RECEIPT_PREVIEW, isReprint: false })
+            }
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Uji Struk 58/80mm
+          </Button>
+        </div>
       </div>
 
       {/* Main 2-Panel Editorial Layout (Inspired by HIDDENFOLK Reference) */}
