@@ -394,6 +394,10 @@ export async function createPosOrder(
       wacCost: Decimal;
       lineSubtotal: Decimal;
       lineCogs: Decimal;
+      requestedDiscountCode: string;
+      discountId: string | null;
+      discountCodeSnapshot: string;
+      discountAmount: Decimal;
     }> = [];
 
     const totalDemandByProduct = new Map<string, Decimal>();
