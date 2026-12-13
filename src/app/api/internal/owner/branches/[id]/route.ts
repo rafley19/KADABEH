@@ -13,7 +13,7 @@ const patchBranchSchema = z.object({
   latitude: z.string().trim().optional(),
   longitude: z.string().trim().optional(),
   radiusMeters: z.number().int().min(1).max(5000).optional(),
-  maxGpsAccuracyMeters: z.number().int().min(5).max(1000).optional(),
+  maxGpsAccuracyMeters: z.number().int().min(5).max(5000).optional(),
   allowNegativeStock: z.boolean().optional(),
   isActive: z.boolean().optional(),
   assignedEmployeeIds: z.array(z.string().uuid()).optional(),
