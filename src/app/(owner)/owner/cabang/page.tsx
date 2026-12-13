@@ -65,8 +65,9 @@ export default function OwnerBranchesPage() {
   const [editName, setEditName] = React.useState('');
   const [editLat, setEditLat] = React.useState('');
   const [editLng, setEditLng] = React.useState('');
-  const [editRadius, setEditRadius] = React.useState('3');
-  const [editAccuracy, setEditAccuracy] = React.useState('25');
+  const [editRadius, setEditRadius] = React.useState('50');
+  const [editAccuracy, setEditAccuracy] = React.useState('600');
+  const [gpsStatusNote, setGpsStatusNote] = React.useState<string | null>(null);
   const [editAllowNeg, setEditAllowNeg] = React.useState(false);
   const [editAddress, setEditAddress] = React.useState('');
   const [editAssignedEmpIds, setEditAssignedEmpIds] = React.useState<string[]>(
@@ -125,6 +126,7 @@ export default function OwnerBranchesPage() {
     setEditLng(b.longitude);
     setEditRadius(String(b.radiusMeters));
     setEditAccuracy(String(b.maxGpsAccuracyMeters));
+    setGpsStatusNote(null);
     setEditAllowNeg(b.allowNegativeStock);
     setEditAddress(b.address);
     setEditAssignedEmpIds(
@@ -144,16 +146,24 @@ export default function OwnerBranchesPage() {
   };
 
   const captureCurrentGps = async (
-    onResult: (lat: string, lng: string) => void
+    onResult: (lat: string, lng: string, accuracyMeters: number) => void
   ) => {
     setLocatingGps(true);
     setErrorMsg(null);
+    setGpsStatusNote(null);
     try {
       const reading = await readBestBrowserGpsPosition({
         sampleWindowMs: 2500,
         targetAccuracyMeters: 12,
       });
-      onResult(reading.latitude.toFixed(7), reading.longitude.toFixed(7));
+      onResult(
+        reading.latitude.toFixed(7),
+        reading.longitude.toFixed(7),
+        reading.accuracy
+      );
+      setGpsStatusNote(
+        `Titik GPS berhasil dibaca (akurasi perangkat ±${Math.round(reading.accuracy)} m).`
+      );
     } catch (geoErr) {
       const errObj = geoErr as { code?: number; PERMISSION_DENIED?: number };
       const isDenied =
@@ -182,8 +192,8 @@ export default function OwnerBranchesPage() {
           address: editAddress.trim(),
           latitude: editLat.trim(),
           longitude: editLng.trim(),
-          radiusMeters: Number(editRadius) || 3,
-          maxGpsAccuracyMeters: Number(editAccuracy) || 25,
+          radiusMeters: Number(editRadius) || 50,
+          maxGpsAccuracyMeters: Number(editAccuracy) || 600,
           allowNegativeStock: editAllowNeg,
           assignedEmployeeIds: editAssignedEmpIds,
         }),
@@ -242,8 +252,8 @@ export default function OwnerBranchesPage() {
           address: cAddress.trim(),
           latitude: cLat.trim(),
           longitude: cLng.trim(),
-          radiusMeters: 3,
-          maxGpsAccuracyMeters: 25,
+          radiusMeters: 50,
+          maxGpsAccuracyMeters: 600,
           employeePin: cPin.trim() || undefined,
         }),
       });
@@ -274,7 +284,7 @@ export default function OwnerBranchesPage() {
             <span className="font-bold">Cabang</span>
           </h1>
           <p className="text-sm text-[#6B6B68] mt-1">
-            Kalibrasi titik koordinat toko, batas radius GPS (default 3m), dan
+            Kalibrasi titik koordinat toko, batas radius GPS (default 50m), dan
             PIN bersama karyawan per cabang.
           </p>
         </div>
@@ -430,9 +440,15 @@ export default function OwnerBranchesPage() {
               className="w-full"
               disabled={locatingGps}
               onClick={() =>
-                captureCurrentGps((lat, lng) => {
+                captureCurrentGps((lat, lng, acc) => {
                   setEditLat(lat);
                   setEditLng(lng);
+                  const currentAccLimit = Number(editAccuracy) || 0;
+                  if (acc > currentAccLimit) {
+                    setEditAccuracy(
+                      String(Math.min(5000, Math.ceil(acc / 50) * 50 + 100))
+                    );
+                  }
                 })
               }
             >
@@ -441,6 +457,12 @@ export default function OwnerBranchesPage() {
                 ? 'Membaca GPS Perangkat...'
                 : 'Gunakan Lokasi GPS Perangkat Saat Ini'}
             </Button>
+
+            {gpsStatusNote && (
+              <p className="text-[11px] text-[#166534] bg-[#DCFCE7]/50 border border-[#BBF7D0] rounded-xl px-3 py-1.5">
+                {gpsStatusNote}
+              </p>
+            )}
 
             <form onSubmit={handleSaveEdit} className="space-y-3.5">
               <div>
@@ -502,6 +524,22 @@ export default function OwnerBranchesPage() {
                     className="tabular-nums"
                     required
                   />
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {['15', '50', '100', '250'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setEditRadius(preset)}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
+                          editRadius === preset
+                            ? 'bg-[#111111] text-white border-[#111111]'
+                            : 'bg-[#F5F5F4] text-[#6B6B68] border-[#EAEAE8]'
+                        }`}
+                      >
+                        {preset}m
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#6B6B68] mb-1">
@@ -516,6 +554,9 @@ export default function OwnerBranchesPage() {
                     className="tabular-nums"
                     required
                   />
+                  <p className="text-[10px] text-[#6B6B68] mt-1">
+                    Laptop/Wi-Fi biasanya ±500 m (rekomendasi: 600 m).
+                  </p>
                 </div>
               </div>
               {/* Integrated Employee Assignment Picker */}
