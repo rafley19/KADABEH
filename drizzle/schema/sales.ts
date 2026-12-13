@@ -21,6 +21,10 @@ export const discounts = pgTable('discounts', {
   code: text('code').notNull().unique(),
   discountType: text('discount_type').notNull(), // 'fixed' | 'percentage'
   value: numeric('value', { precision: 14, scale: 2 }).notNull(),
+  targetProductId: uuid('target_product_id').references(() => products.id, {
+    onDelete: 'set null',
+  }),
+  minQtyBase: numeric('min_qty_base', { precision: 14, scale: 4 }),
   maxUses: integer('max_uses'),
   usedCount: integer('used_count').notNull().default(0),
   startsAt: timestamp('starts_at', { withTimezone: true }),
@@ -133,6 +137,16 @@ export const orderItems = pgTable(
       precision: 14,
       scale: 2,
     }).notNull(),
+    discountId: uuid('discount_id').references(() => discounts.id, {
+      onDelete: 'set null',
+    }),
+    discountCodeSnapshot: text('discount_code_snapshot').notNull().default(''),
+    discountAmountIdr: numeric('discount_amount_idr', {
+      precision: 14,
+      scale: 2,
+    })
+      .notNull()
+      .default('0.00'),
     lineCogsIdr: numeric('line_cogs_idr', { precision: 14, scale: 2 })
       .notNull()
       .default('0.00'),
