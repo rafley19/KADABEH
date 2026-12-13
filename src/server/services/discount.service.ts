@@ -1,6 +1,6 @@
 import { and, desc, eq, isNull, ne } from 'drizzle-orm';
 import Decimal from 'decimal.js';
-import { discounts, discountUsages } from '@drizzle/schema';
+import { discounts, discountUsages, products, productUnits } from '@drizzle/schema';
 import { getDb } from '@/lib/db';
 import { ensureDatabaseBootstrapped } from '@/lib/db/bootstrap';
 import {
@@ -14,8 +14,26 @@ export async function listDiscountsForOwner() {
   await ensureDatabaseBootstrapped();
   const db = getDb();
   const rows = await db
-    .select()
+    .select({
+      id: discounts.id,
+      name: discounts.name,
+      code: discounts.code,
+      discountType: discounts.discountType,
+      value: discounts.value,
+      targetProductId: discounts.targetProductId,
+      targetProductName: products.name,
+      targetUnitCode: productUnits.code,
+      minQtyBase: discounts.minQtyBase,
+      maxUses: discounts.maxUses,
+      usedCount: discounts.usedCount,
+      startsAt: discounts.startsAt,
+      endsAt: discounts.endsAt,
+      isActive: discounts.isActive,
+      createdAt: discounts.createdAt,
+    })
     .from(discounts)
+    .leftJoin(products, eq(discounts.targetProductId, products.id))
+    .leftJoin(productUnits, eq(products.baseUnitId, productUnits.id))
     .where(isNull(discounts.archivedAt))
     .orderBy(desc(discounts.createdAt));
 
@@ -25,6 +43,10 @@ export async function listDiscountsForOwner() {
     code: d.code,
     discountType: d.discountType as 'fixed' | 'percentage',
     value: d.value,
+    targetProductId: d.targetProductId,
+    targetProductName: d.targetProductName ?? null,
+    targetUnitCode: d.targetUnitCode ?? null,
+    minQtyBase: d.minQtyBase ?? null,
     maxUses: d.maxUses,
     usedCount: d.usedCount,
     startsAt: d.startsAt ? d.startsAt.toISOString() : null,
@@ -39,8 +61,24 @@ export async function listAvailableDiscountsForCashier() {
   const db = getDb();
   const now = new Date();
   const rows = await db
-    .select()
+    .select({
+      id: discounts.id,
+      name: discounts.name,
+      code: discounts.code,
+      discountType: discounts.discountType,
+      value: discounts.value,
+      targetProductId: discounts.targetProductId,
+      targetProductName: products.name,
+      targetUnitCode: productUnits.code,
+      minQtyBase: discounts.minQtyBase,
+      maxUses: discounts.maxUses,
+      usedCount: discounts.usedCount,
+      startsAt: discounts.startsAt,
+      endsAt: discounts.endsAt,
+    })
     .from(discounts)
+    .leftJoin(products, eq(discounts.targetProductId, products.id))
+    .leftJoin(productUnits, eq(products.baseUnitId, productUnits.id))
     .where(and(eq(discounts.isActive, true), isNull(discounts.archivedAt)))
     .orderBy(desc(discounts.createdAt));
 
@@ -57,6 +95,10 @@ export async function listAvailableDiscountsForCashier() {
       code: d.code,
       discountType: d.discountType as 'fixed' | 'percentage',
       value: d.value,
+      targetProductId: d.targetProductId,
+      targetProductName: d.targetProductName ?? null,
+      targetUnitCode: d.targetUnitCode ?? null,
+      minQtyBase: d.minQtyBase ?? null,
       maxUses: d.maxUses,
       usedCount: d.usedCount,
     }));
@@ -67,6 +109,8 @@ export async function createDiscount(input: {
   code: string;
   discountType: 'fixed' | 'percentage';
   value: string;
+  targetProductId?: string | null;
+  minQtyBase?: string | null;
   maxUses?: number | null;
   startsAt?: string | null;
   endsAt?: string | null;
@@ -88,6 +132,28 @@ export async function createDiscount(input: {
     throw new ValidationError('Diskon persentase tidak boleh melebihi 100%.');
   }
 
+  let validatedProductId: string | null = null;
+  if (input.targetProductId) {
+    const [prod] = await db
+      .select({ id: products.id })
+      .from(products)
+      .where(and(eq(products.id, input.targetProductId), isNull(products.archivedAt)))
+      .limit(1);
+    if (!prod) {
+      throw new NotFoundError('Produk target diskon tidak ditemukan.');
+    }
+    validatedProductId = prod.id;
+  }
+
+  let validatedMinQty: string | null = null;
+  if (input.minQtyBase !== undefined && input.minQtyBase !== null && String(input.minQtyBase).trim() !== '') {
+    const minQtyDec = new Decimal(String(input.minQtyBase).replace(',', '.').trim());
+    if (minQtyDec.lte(0)) {
+      throw new ValidationError('Minimal jumlah pembelian harus lebih dari 0.');
+    }
+    validatedMinQty = minQtyDec.toFixed(4);
+  }
+
   const existing = await db
     .select({ id: discounts.id })
     .from(discounts)
@@ -107,6 +173,8 @@ export async function createDiscount(input: {
       code: normalizedCode,
       discountType: input.discountType,
       value: valDec.toFixed(2),
+      targetProductId: validatedProductId,
+      minQtyBase: validatedMinQty,
       maxUses: input.maxUses && input.maxUses > 0 ? input.maxUses : null,
       startsAt: input.startsAt ? new Date(input.startsAt) : null,
       endsAt: input.endsAt ? new Date(input.endsAt) : null,
@@ -152,6 +220,8 @@ export async function updateDiscount(input: {
   code?: string;
   discountType?: 'fixed' | 'percentage';
   value?: string;
+  targetProductId?: string | null;
+  minQtyBase?: string | null;
   maxUses?: number | null;
   isActive?: boolean;
   actorUserId: string | null;
@@ -216,6 +286,36 @@ export async function updateDiscount(input: {
         : null
       : existing.maxUses;
 
+  let nextTargetProductId = existing.targetProductId;
+  if (input.targetProductId !== undefined) {
+    if (!input.targetProductId) {
+      nextTargetProductId = null;
+    } else {
+      const [prod] = await db
+        .select({ id: products.id })
+        .from(products)
+        .where(and(eq(products.id, input.targetProductId), isNull(products.archivedAt)))
+        .limit(1);
+      if (!prod) {
+        throw new NotFoundError('Produk target diskon tidak ditemukan.');
+      }
+      nextTargetProductId = prod.id;
+    }
+  }
+
+  let nextMinQtyBase = existing.minQtyBase;
+  if (input.minQtyBase !== undefined) {
+    if (input.minQtyBase === null || String(input.minQtyBase).trim() === '') {
+      nextMinQtyBase = null;
+    } else {
+      const minQtyDec = new Decimal(String(input.minQtyBase).replace(',', '.').trim());
+      if (minQtyDec.lte(0)) {
+        throw new ValidationError('Minimal jumlah pembelian harus lebih dari 0.');
+      }
+      nextMinQtyBase = minQtyDec.toFixed(4);
+    }
+  }
+
   const [updated] = await db
     .update(discounts)
     .set({
@@ -223,6 +323,8 @@ export async function updateDiscount(input: {
       code: nextCode,
       discountType: nextType,
       value: nextVal.toFixed(2),
+      targetProductId: nextTargetProductId,
+      minQtyBase: nextMinQtyBase,
       maxUses: nextMaxUses,
       isActive: input.isActive !== undefined ? input.isActive : existing.isActive,
       updatedAt: new Date(),

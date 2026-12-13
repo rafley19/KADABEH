@@ -38,6 +38,7 @@ export interface CreateOrderItemInput {
   productId: string;
   unitId: string;
   qtyInput: string;
+  discountCode?: string;
 }
 
 export interface CreatePosOrderInput {
@@ -81,6 +82,8 @@ export interface ReceiptSnapshotData {
     qtyInput: string;
     unitPriceIdr: string;
     lineSubtotalIdr: string;
+    discountCode?: string;
+    discountAmountIdr?: string;
   }>;
   subtotalIdr: string;
   discountCode: string;
@@ -465,6 +468,10 @@ export async function createPosOrder(
         wacCost: invState.wacCost,
         lineSubtotal,
         lineCogs,
+        requestedDiscountCode: (item.discountCode || '').trim().toUpperCase(),
+        discountId: null as string | null,
+        discountCodeSnapshot: '',
+        discountAmount: new Decimal(0),
       });
 
       const prevDemand = totalDemandByProduct.get(prod.id) ?? new Decimal(0);
@@ -499,48 +506,130 @@ export async function createPosOrder(
       new Decimal(0)
     );
 
-    // Optional Discount Code atomic validation
+    // Per-item & optional order-level Discount Code atomic validation
+    type LockedDiscountRow = {
+      id: string;
+      code: string;
+      discount_type: string;
+      value: string;
+      target_product_id: string | null;
+      min_qty_base: string | null;
+      max_uses: number | null;
+      used_count: number;
+      starts_at: string | null;
+      ends_at: string | null;
+      is_active: boolean;
+      archived_at: string | null;
+    };
+
+    const requestedCodes = Array.from(
+      new Set([
+        ...preparedLines
+          .map((l) => l.requestedDiscountCode)
+          .filter((c) => Boolean(c)),
+        ...(input.discountCode && input.discountCode.trim() !== ''
+          ? [input.discountCode.trim().toUpperCase()]
+          : []),
+      ])
+    );
+
+    const discMap = new Map<string, LockedDiscountRow>();
+    const pendingUsesByDiscId = new Map<string, number>();
+    const usageAmountByDiscId = new Map<string, Decimal>();
+
+    if (requestedCodes.length > 0) {
+      for (const codeKey of requestedCodes) {
+        const lockedDisc = await tx.execute(
+          sql`SELECT id, code, discount_type, value, target_product_id, min_qty_base, max_uses, used_count, starts_at, ends_at, is_active, archived_at
+              FROM discounts
+              WHERE UPPER(code) = ${codeKey}
+              FOR UPDATE`
+        );
+        const disc = lockedDisc.rows[0] as LockedDiscountRow | undefined;
+
+        if (!disc || !disc.is_active || disc.archived_at) {
+          throw new ValidationError(
+            `Kode diskon "${codeKey}" tidak valid atau sudah nonaktif.`
+          );
+        }
+        const nowMs = Date.now();
+        if (disc.starts_at && new Date(disc.starts_at).getTime() > nowMs) {
+          throw new ValidationError(`Kode diskon "${codeKey}" belum berlaku.`);
+        }
+        if (disc.ends_at && new Date(disc.ends_at).getTime() < nowMs) {
+          throw new ValidationError(`Kode diskon "${codeKey}" sudah kedaluwarsa.`);
+        }
+        discMap.set(codeKey, disc);
+      }
+    }
+
     let discountId: string | null = null;
     let discountCodeSnapshot = '';
     let discountTypeSnapshot = '';
     let discountValueSnapshot = '0.00';
     let discountAmount = new Decimal(0);
 
-    if (input.discountCode && input.discountCode.trim() !== '') {
-      const normalizedCode = input.discountCode.trim().toUpperCase();
-      const lockedDisc = await tx.execute(
-        sql`SELECT id, code, discount_type, value, max_uses, used_count, starts_at, ends_at, is_active, archived_at
-            FROM discounts
-            WHERE UPPER(code) = ${normalizedCode}
-            FOR UPDATE`
-      );
-      const disc = lockedDisc.rows[0] as
-        | {
-            id: string;
-            code: string;
-            discount_type: string;
-            value: string;
-            max_uses: number | null;
-            used_count: number;
-            starts_at: string | null;
-            ends_at: string | null;
-            is_active: boolean;
-            archived_at: string | null;
-          }
-        | undefined;
+    const hasPerItemDiscounts = preparedLines.some((l) => Boolean(l.requestedDiscountCode));
+    const appliedCodeList: string[] = [];
 
-      if (!disc || !disc.is_active || disc.archived_at) {
-        throw new ValidationError(
-          `Kode diskon "${normalizedCode}" tidak valid atau sudah nonaktif.`
+    if (hasPerItemDiscounts) {
+      for (const line of preparedLines) {
+        if (!line.requestedDiscountCode) continue;
+        const disc = discMap.get(line.requestedDiscountCode);
+        if (!disc) continue;
+
+        if (disc.target_product_id && disc.target_product_id !== line.productId) {
+          throw new ValidationError(
+            `Diskon "${disc.code}" tidak berlaku untuk "${line.productNameSnapshot}".`
+          );
+        }
+        if (disc.min_qty_base && line.qtyBase.lt(new Decimal(disc.min_qty_base))) {
+          throw new ValidationError(
+            `Diskon "${disc.code}" untuk "${line.productNameSnapshot}" memerlukan minimal ${Number(disc.min_qty_base)} ${line.unitCodeSnapshot}.`
+          );
+        }
+        const alreadyPending = pendingUsesByDiscId.get(disc.id) ?? 0;
+        if (disc.max_uses !== null && disc.used_count + alreadyPending >= disc.max_uses) {
+          throw new ConflictError(
+            'DISCOUNT_QUOTA_EXCEEDED',
+            `Kuota pemakaian kode diskon "${disc.code}" sudah habis.`
+          );
+        }
+
+        let lineDiscAmt =
+          disc.discount_type === 'percentage'
+            ? line.lineSubtotal
+                .times(new Decimal(disc.value))
+                .div(100)
+                .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+            : new Decimal(disc.value);
+        if (lineDiscAmt.gt(line.lineSubtotal)) {
+          lineDiscAmt = line.lineSubtotal;
+        }
+
+        line.discountId = disc.id;
+        line.discountCodeSnapshot = disc.code;
+        line.discountAmount = lineDiscAmt;
+        discountAmount = discountAmount.plus(lineDiscAmt);
+        pendingUsesByDiscId.set(disc.id, alreadyPending + 1);
+        usageAmountByDiscId.set(
+          disc.id,
+          (usageAmountByDiscId.get(disc.id) ?? new Decimal(0)).plus(lineDiscAmt)
         );
+        if (!appliedCodeList.includes(disc.code)) {
+          appliedCodeList.push(disc.code);
+        }
+        if (!discountId) {
+          discountId = disc.id;
+          discountTypeSnapshot = disc.discount_type;
+          discountValueSnapshot = new Decimal(disc.value).toFixed(2);
+        }
       }
-      const nowMs = Date.now();
-      if (disc.starts_at && new Date(disc.starts_at).getTime() > nowMs) {
-        throw new ValidationError('Kode diskon belum berlaku.');
-      }
-      if (disc.ends_at && new Date(disc.ends_at).getTime() < nowMs) {
-        throw new ValidationError('Kode diskon sudah kedaluwarsa.');
-      }
+      discountCodeSnapshot = appliedCodeList.join(', ');
+    } else if (input.discountCode && input.discountCode.trim() !== '') {
+      const normalizedCode = input.discountCode.trim().toUpperCase();
+      const disc = discMap.get(normalizedCode)!;
+
       if (disc.max_uses !== null && disc.used_count >= disc.max_uses) {
         throw new ConflictError(
           'DISCOUNT_QUOTA_EXCEEDED',
@@ -548,22 +637,61 @@ export async function createPosOrder(
         );
       }
 
+      if (disc.target_product_id) {
+        const matchedLines = preparedLines.filter(
+          (l) => l.productId === disc.target_product_id
+        );
+        if (matchedLines.length === 0) {
+          throw new ValidationError(
+            `Diskon "${disc.code}" hanya berlaku untuk produk tertentu yang belum ada di keranjang.`
+          );
+        }
+        const totalMatchedBase = matchedLines.reduce(
+          (s, l) => s.plus(l.qtyBase),
+          new Decimal(0)
+        );
+        if (disc.min_qty_base && totalMatchedBase.lt(new Decimal(disc.min_qty_base))) {
+          throw new ValidationError(
+            `Diskon "${disc.code}" memerlukan pembelian minimal ${Number(disc.min_qty_base)} satuan dasar.`
+          );
+        }
+        const matchedSubtotal = matchedLines.reduce(
+          (s, l) => s.plus(l.lineSubtotal),
+          new Decimal(0)
+        );
+        discountAmount =
+          disc.discount_type === 'percentage'
+            ? matchedSubtotal
+                .times(new Decimal(disc.value))
+                .div(100)
+                .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+            : new Decimal(disc.value);
+        if (discountAmount.gt(matchedSubtotal)) {
+          discountAmount = matchedSubtotal;
+        }
+        matchedLines[0].discountId = disc.id;
+        matchedLines[0].discountCodeSnapshot = disc.code;
+        matchedLines[0].discountAmount = discountAmount;
+      } else {
+        if (disc.discount_type === 'percentage') {
+          discountAmount = subtotal
+            .times(new Decimal(disc.value))
+            .div(100)
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+        } else {
+          discountAmount = new Decimal(disc.value);
+        }
+        if (discountAmount.gt(subtotal)) {
+          discountAmount = subtotal;
+        }
+      }
+
       discountId = disc.id;
       discountCodeSnapshot = disc.code;
       discountTypeSnapshot = disc.discount_type;
       discountValueSnapshot = new Decimal(disc.value).toFixed(2);
-
-      if (disc.discount_type === 'percentage') {
-        discountAmount = subtotal
-          .times(new Decimal(disc.value))
-          .div(100)
-          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-      } else {
-        discountAmount = new Decimal(disc.value);
-      }
-      if (discountAmount.gt(subtotal)) {
-        discountAmount = subtotal;
-      }
+      pendingUsesByDiscId.set(disc.id, 1);
+      usageAmountByDiscId.set(disc.id, discountAmount);
     }
 
     const total = subtotal
@@ -656,6 +784,9 @@ export async function createPosOrder(
         unitPriceSnapshotIdr: line.unitPrice.toFixed(2),
         unitCostWacSnapshotIdr: line.wacCost.toFixed(4),
         lineSubtotalIdr: line.lineSubtotal.toFixed(2),
+        discountId: line.discountId,
+        discountCodeSnapshot: line.discountCodeSnapshot,
+        discountAmountIdr: line.discountAmount.toFixed(2),
         lineCogsIdr: line.lineCogs.toFixed(2),
       }))
     );
@@ -693,21 +824,22 @@ export async function createPosOrder(
       });
     }
 
-    // Record discount usage atomically if used
-    if (discountId) {
+    // Record discount usages atomically for every discount applied
+    for (const [discId, usesDelta] of Array.from(pendingUsesByDiscId.entries())) {
+      const usedAmt = usageAmountByDiscId.get(discId) ?? new Decimal(0);
       await tx.insert(discountUsages).values({
-        discountId,
+        discountId: discId,
         rootOrderId: createdOrder.id,
         orderId: createdOrder.id,
-        discountAmountIdr: discountAmount.toFixed(2),
+        discountAmountIdr: usedAmt.toFixed(2),
       });
       await tx
         .update(discounts)
         .set({
-          usedCount: sql`${discounts.usedCount} + 1`,
+          usedCount: sql`${discounts.usedCount} + ${usesDelta}`,
           updatedAt: now,
         })
-        .where(eq(discounts.id, discountId));
+        .where(eq(discounts.id, discId));
     }
 
     // Record payment row
@@ -808,6 +940,8 @@ export async function getReceiptData(
         qtyInput: orderItems.qtyInput,
         unitPriceIdr: orderItems.unitPriceSnapshotIdr,
         lineSubtotalIdr: orderItems.lineSubtotalIdr,
+        discountCode: orderItems.discountCodeSnapshot,
+        discountAmountIdr: orderItems.discountAmountIdr,
       })
       .from(orderItems)
       .where(eq(orderItems.orderId, orderRow.id)),
@@ -842,7 +976,9 @@ export async function getReceiptData(
     sessionNumber: orderRow.sessionNumber,
     store: {
       businessName: fallbackSetting?.businessName || 'KANDANG AYAM BABEH',
-      logoUrl: fallbackSetting?.logoUrl || '',
+      logoUrl:
+        fallbackSetting?.logoUrl ||
+        (fallbackSetting?.showLogo ? '/logo-kandang-babeh.png' : ''),
       showLogo: fallbackSetting?.showLogo ?? false,
       address: fallbackSetting?.address || orderRow.branchAddress,
       phone: fallbackSetting?.phone || orderRow.branchPhone,

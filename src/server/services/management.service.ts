@@ -878,10 +878,75 @@ export async function getOwnerSecurityProfile(ownerUserId: string) {
   return owner;
 }
 
+async function purgeLegacyOwnerUser(
+  ownerIdToDelete: string,
+  fallbackOwnerId: string
+) {
+  const db = getDb();
+  await db.transaction(async (tx) => {
+    await tx
+      .update(accessPins)
+      .set({ ownerUserId: fallbackOwnerId })
+      .where(eq(accessPins.ownerUserId, ownerIdToDelete));
+    await tx
+      .update(authSessions)
+      .set({ authenticatorUserId: fallbackOwnerId })
+      .where(eq(authSessions.authenticatorUserId, ownerIdToDelete));
+    await tx
+      .update(cashierSessions)
+      .set({ authenticatorUserId: fallbackOwnerId })
+      .where(eq(cashierSessions.authenticatorUserId, ownerIdToDelete));
+
+    const [targetEmp] = await tx
+      .select({ id: employeeProfiles.id })
+      .from(employeeProfiles)
+      .where(eq(employeeProfiles.userId, ownerIdToDelete))
+      .limit(1);
+
+    if (targetEmp) {
+      let [fallbackEmp] = await tx
+        .select({ id: employeeProfiles.id })
+        .from(employeeProfiles)
+        .where(eq(employeeProfiles.userId, fallbackOwnerId))
+        .limit(1);
+
+      if (!fallbackEmp) {
+        const [reassigned] = await tx
+          .update(employeeProfiles)
+          .set({ userId: fallbackOwnerId, updatedAt: new Date() })
+          .where(eq(employeeProfiles.id, targetEmp.id))
+          .returning({ id: employeeProfiles.id });
+        fallbackEmp = reassigned;
+      } else {
+        await tx
+          .update(orders)
+          .set({ picEmployeeId: fallbackEmp.id })
+          .where(eq(orders.picEmployeeId, targetEmp.id));
+        await tx
+          .update(cashierSessions)
+          .set({ currentPicEmployeeId: fallbackEmp.id })
+          .where(eq(cashierSessions.currentPicEmployeeId, targetEmp.id));
+        await tx
+          .update(cashierSessionMembers)
+          .set({ employeeId: fallbackEmp.id })
+          .where(eq(cashierSessionMembers.employeeId, targetEmp.id));
+        await tx
+          .delete(employeeProfiles)
+          .where(eq(employeeProfiles.id, targetEmp.id));
+      }
+    }
+
+    await tx
+      .delete(userBranchAssignments)
+      .where(eq(userBranchAssignments.userId, ownerIdToDelete));
+    await tx.delete(users).where(eq(users.id, ownerIdToDelete));
+  });
+}
+
 export async function listOwnerAccounts() {
   await ensureDatabaseBootstrapped();
   const db = getDb();
-  const rows = await db
+  let rows = await db
     .select({
       id: users.id,
       fullName: users.fullName,
@@ -893,10 +958,88 @@ export async function listOwnerAccounts() {
     .where(eq(users.role, 'owner'))
     .orderBy(asc(users.createdAt));
 
+  // Automatically remove inactive legacy factory owner ("owner@tokoayamtelur.com")
+  // once another active owner account is already present.
+  const activeReplacement = rows.find(
+    (r) => r.isActive && r.email !== 'owner@tokoayamtelur.com'
+  );
+  const legacyInactive = rows.find(
+    (r) => !r.isActive && r.email === 'owner@tokoayamtelur.com'
+  );
+  if (activeReplacement && legacyInactive) {
+    await purgeLegacyOwnerUser(legacyInactive.id, activeReplacement.id).catch(
+      () => null
+    );
+    rows = await db
+      .select({
+        id: users.id,
+        fullName: users.fullName,
+        email: users.email,
+        isActive: users.isActive,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .where(eq(users.role, 'owner'))
+      .orderBy(asc(users.createdAt));
+  }
+
   return rows.map((r) => ({
     ...r,
     createdAt: r.createdAt.toISOString(),
   }));
+}
+
+export async function deleteOwnerAccount(input: {
+  ownerIdToDelete: string;
+  actorUserId: string | null;
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  if (input.actorUserId && input.ownerIdToDelete === input.actorUserId) {
+    throw new ConflictError(
+      'CANNOT_DELETE_CURRENT_OWNER',
+      'Tidak dapat menghapus akun Owner yang sedang aktif digunakan login.'
+    );
+  }
+
+  const allOwners = await db
+    .select()
+    .from(users)
+    .where(eq(users.role, 'owner'));
+
+  const target = allOwners.find((u) => u.id === input.ownerIdToDelete);
+  if (!target) {
+    throw new NotFoundError('Akun Owner tidak ditemukan.');
+  }
+
+  const remainingActive = allOwners.filter(
+    (u) => u.id !== target.id && u.isActive
+  );
+  if (remainingActive.length === 0) {
+    throw new ConflictError(
+      'LAST_ACTIVE_OWNER',
+      'Minimal harus tersisa 1 akun Owner yang aktif.'
+    );
+  }
+
+  const fallbackOwner =
+    remainingActive.find((u) => u.id === input.actorUserId) ??
+    remainingActive[0];
+
+  await purgeLegacyOwnerUser(target.id, fallbackOwner.id);
+
+  await logAudit({
+    actorUserId: input.actorUserId,
+    action: 'OWNER_ACCOUNT_DELETED',
+    entityType: 'user',
+    entityId: target.id,
+    beforeJson: { fullName: target.fullName, email: target.email },
+    ipAddress: input.ipAddress,
+  });
+
+  return { id: target.id, email: target.email, deleted: true };
 }
 
 export async function createSecondaryOwnerAccount(input: {
@@ -1213,23 +1356,34 @@ export async function getReceiptSettingsForOwner(
     ? await db.select().from(receiptSettings).limit(1)
     : [];
 
+  const normalizedSettings = branchSetting
+    ? {
+        ...branchSetting,
+        logoUrl:
+          branchSetting.logoUrl ||
+          (branchSetting.showLogo ? '/logo-kandang-babeh.png' : ''),
+      }
+    : {
+        id: '',
+        branchId: targetBranch.id,
+        businessName: globalFallback?.businessName || 'KANDANG AYAM BABEH',
+        logoUrl:
+          globalFallback?.logoUrl ||
+          (globalFallback?.showLogo ? '/logo-kandang-babeh.png' : ''),
+        showLogo: globalFallback?.showLogo ?? false,
+        address: targetBranch.address,
+        phone: targetBranch.phone,
+        footerMessage:
+          globalFallback?.footerMessage || 'Terima kasih sudah berbelanja!',
+        paperWidthMm:
+          globalFallback?.paperWidthMm === '80' ? ('80' as const) : ('58' as const),
+      };
+
   return {
     branches: branchRows,
     branchId: targetBranch.id,
     branchName: targetBranch.name,
-    settings: branchSetting ?? {
-      id: '',
-      branchId: targetBranch.id,
-      businessName: globalFallback?.businessName || 'KANDANG AYAM BABEH',
-      logoUrl: globalFallback?.logoUrl || '',
-      showLogo: globalFallback?.showLogo ?? false,
-      address: targetBranch.address,
-      phone: targetBranch.phone,
-      footerMessage:
-        globalFallback?.footerMessage || 'Terima kasih sudah berbelanja!',
-      paperWidthMm:
-        globalFallback?.paperWidthMm === '80' ? ('80' as const) : ('58' as const),
-    },
+    settings: normalizedSettings,
   };
 }
 
