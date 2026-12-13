@@ -17,6 +17,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
+import { readBestBrowserGpsPosition } from '@/lib/geo/browser-gps';
 import { formatThousandsId, parseThousandsDigits } from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -337,33 +338,26 @@ export function PinAccessFlow() {
       }
     };
 
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      await submitLocation({ clientStatus: 'unavailable' });
-      return;
+    try {
+      const reading = await readBestBrowserGpsPosition({
+        sampleWindowMs: 2500,
+        targetAccuracyMeters: 12,
+      });
+      await submitLocation({
+        latitude: reading.latitude,
+        longitude: reading.longitude,
+        accuracyMeters: reading.accuracy,
+        clientStatus: 'ok',
+      });
+    } catch (geoErr) {
+      const errObj = geoErr as { code?: number; PERMISSION_DENIED?: number };
+      const isDenied =
+        typeof errObj?.code === 'number' &&
+        errObj.code === (errObj.PERMISSION_DENIED ?? 1);
+      await submitLocation({
+        clientStatus: isDenied ? 'permission_denied' : 'unavailable',
+      });
     }
-
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        await submitLocation({
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracyMeters: pos.coords.accuracy,
-          clientStatus: 'ok',
-        });
-      },
-      async (geoErr) => {
-        const status =
-          geoErr.code === geoErr.PERMISSION_DENIED
-            ? 'permission_denied'
-            : 'unavailable';
-        await submitLocation({ clientStatus: status });
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0,
-      }
-    );
   }, [selectedBranch, loadPicsAndProceed]);
 
   React.useEffect(() => {

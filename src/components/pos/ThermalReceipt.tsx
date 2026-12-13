@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { Printer, X } from 'lucide-react';
-import { formatRupiah, formatWibDateTime } from '@/lib/money';
+import { formatRupiah, formatWibDateTime, isEggProduct } from '@/lib/money';
 import type { ReceiptSnapshotData } from '@/server/services/order.service';
 import { Button } from '@/components/ui/button';
 
@@ -96,10 +96,10 @@ export function ThermalReceiptPaper({
     >
       {/* Store Header */}
       <div className="text-center pb-2.5 border-b border-dashed border-[#D4D4D0]">
-        {receipt.store.showLogo && receipt.store.logoUrl && (
+        {receipt.store.showLogo && (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={receipt.store.logoUrl}
+            src={receipt.store.logoUrl || '/logo-kandang-babeh.png'}
             alt={receipt.store.businessName}
             className="mx-auto mb-1.5 h-10 w-auto object-contain grayscale"
           />
@@ -146,20 +146,39 @@ export function ThermalReceiptPaper({
 
       {/* Items */}
       <div className="py-2.5 space-y-2 border-b border-dashed border-[#D4D4D0]">
-        {receipt.items.map((item) => (
-          <div key={item.id} className="space-y-0.5">
-            <p className="font-semibold leading-tight">{item.productName}</p>
-            <div className="flex justify-between gap-2 text-[10px] tabular-nums text-[#444441]">
-              <span>
-                {formatQtyClean(item.qtyInput)} {item.unitCode} ×{' '}
-                {formatRupiah(item.unitPriceIdr)}
-              </span>
-              <span className="font-semibold text-[#111111]">
-                {formatRupiah(item.lineSubtotalIdr)}
-              </span>
+        {receipt.items.map((item) => {
+          const hideMarkupUnitPrice =
+            item.unitCode.toLowerCase() === 'kg' &&
+            Number(item.qtyInput) > 0 &&
+            Number(item.qtyInput) < 1 &&
+            isEggProduct({ productName: item.productName });
+          const itemDiscountAmt = Number(item.discountAmountIdr || 0);
+
+          return (
+            <div key={item.id} className="space-y-0.5">
+              <p className="font-semibold leading-tight">{item.productName}</p>
+              <div className="flex justify-between gap-2 text-[10px] tabular-nums text-[#444441]">
+                <span>
+                  {formatQtyClean(item.qtyInput)} {item.unitCode}
+                  {!hideMarkupUnitPrice &&
+                    ` × ${formatRupiah(item.unitPriceIdr)}`}
+                </span>
+                <span className="font-semibold text-[#111111]">
+                  {formatRupiah(item.lineSubtotalIdr)}
+                </span>
+              </div>
+              {itemDiscountAmt > 0 && (
+                <div className="flex justify-between gap-2 text-[9px] tabular-nums text-[#166534]">
+                  <span>
+                    Diskon item
+                    {item.discountCode ? ` (${item.discountCode})` : ''}
+                  </span>
+                  <span>-{formatRupiah(itemDiscountAmt)}</span>
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Totals */}

@@ -45,6 +45,10 @@ interface DiscountOption {
   code: string;
   discountType: 'fixed' | 'percentage';
   value: string;
+  targetProductId: string | null;
+  targetProductName: string | null;
+  targetUnitCode: string | null;
+  minQtyBase: string | null;
   maxUses: number | null;
   usedCount: number;
 }
@@ -58,6 +62,8 @@ interface BranchOption {
 
 interface ReceiptStorePreview {
   businessName: string;
+  logoUrl: string;
+  showLogo: boolean;
   address: string;
   phone: string;
 }
@@ -74,6 +80,7 @@ interface CartItem {
   toBaseMultiplier: string;
   unitPriceIdr: string;
   qtyInput: string;
+  discountCode?: string;
 }
 
 function formatQty(val: string): string {
@@ -128,7 +135,6 @@ export function PosTerminal({
     'cash' | 'qris' | 'bank_transfer'
   >('cash');
   const [cashReceived, setCashReceived] = React.useState('');
-  const [discountCode, setDiscountCode] = React.useState('');
   const [notes, setNotes] = React.useState('');
 
   // Checkout submission & Receipt Modal
@@ -276,14 +282,51 @@ export function PosTerminal({
     setCart((prev) => prev.filter((item) => item.key !== key));
   };
 
+  const updateCartItemDiscount = (key: string, nextCode: string) => {
+    setCheckoutError(null);
+    setCart((prev) =>
+      prev.map((item) =>
+        item.key === key ? { ...item, discountCode: nextCode } : item
+      )
+    );
+  };
+
   const clearCart = () => {
     setCart([]);
     setCashReceived('');
-    setDiscountCode('');
     setNotes('');
     setCheckoutError(null);
     setIdempotencyKey(createIdempotencyKey());
   };
+
+  const computeCartItemDiscount = React.useCallback(
+    (item: CartItem, lineSubtotal: Decimal): Decimal => {
+      const code = (item.discountCode || '').trim().toUpperCase();
+      if (!code || lineSubtotal.lte(0)) return new Decimal(0);
+      const disc = availableDiscounts.find(
+        (d) => d.code.toUpperCase() === code
+      );
+      if (!disc) return new Decimal(0);
+      if (disc.targetProductId && disc.targetProductId !== item.productId) {
+        return new Decimal(0);
+      }
+      const qtyBase = new Decimal(item.qtyInput || 0).times(
+        new Decimal(item.toBaseMultiplier || 1)
+      );
+      if (disc.minQtyBase && qtyBase.lt(new Decimal(disc.minQtyBase))) {
+        return new Decimal(0);
+      }
+      const amt =
+        disc.discountType === 'percentage'
+          ? lineSubtotal
+              .times(new Decimal(disc.value || 0))
+              .div(100)
+              .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+          : new Decimal(disc.value || 0);
+      return amt.gt(lineSubtotal) ? lineSubtotal : amt;
+    },
+    [availableDiscounts]
+  );
 
   const subtotalDec = React.useMemo(() => {
     return cart.reduce((acc, item) => {
@@ -298,24 +341,30 @@ export function PosTerminal({
     }, new Decimal(0));
   }, [cart]);
 
-  const selectedDiscount = React.useMemo(() => {
-    const code = discountCode.trim().toUpperCase();
-    if (!code) return null;
-    return availableDiscounts.find((d) => d.code.toUpperCase() === code) ?? null;
-  }, [availableDiscounts, discountCode]);
-
-  const discountAmountDec = React.useMemo(() => {
-    if (!selectedDiscount || subtotalDec.lte(0)) return new Decimal(0);
-    let amt =
-      selectedDiscount.discountType === 'percentage'
-        ? subtotalDec
-            .times(new Decimal(selectedDiscount.value || 0))
-            .div(100)
-            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-        : new Decimal(selectedDiscount.value || 0);
-    if (amt.gt(subtotalDec)) amt = subtotalDec;
-    return amt;
-  }, [selectedDiscount, subtotalDec]);
+  const { discountAmountDec, appliedDiscountCodes } = React.useMemo(() => {
+    let totalDisc = new Decimal(0);
+    const codes: string[] = [];
+    for (const item of cart) {
+      const { lineSubtotal } = computeOrderLinePricing({
+        qtyInput: item.qtyInput || 0,
+        unitPriceIdr: item.unitPriceIdr || 0,
+        unitCode: item.unitCode,
+        categoryName: item.categoryName,
+        productName: item.productName,
+      });
+      const discAmt = computeCartItemDiscount(item, lineSubtotal);
+      if (discAmt.gt(0) && item.discountCode) {
+        totalDisc = totalDisc.plus(discAmt);
+        if (!codes.includes(item.discountCode)) {
+          codes.push(item.discountCode);
+        }
+      }
+    }
+    return {
+      discountAmountDec: totalDisc.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
+      appliedDiscountCodes: codes,
+    };
+  }, [cart, computeCartItemDiscount]);
 
   const finalTotalDec = React.useMemo(() => {
     const total = subtotalDec.minus(discountAmountDec);
@@ -377,13 +426,13 @@ export function PosTerminal({
               productId: c.productId,
               unitId: c.unitId,
               qtyInput: c.qtyInput,
+              discountCode: c.discountCode?.trim() || undefined,
             })),
             paymentMethod,
             amountReceivedIdr:
               paymentMethod === 'cash'
                 ? cashReceivedDec.toFixed(2)
                 : finalTotalDec.toFixed(2),
-            discountCode: discountCode.trim() || undefined,
             notes: notes.trim() || undefined,
           }),
         }
@@ -694,6 +743,14 @@ export function PosTerminal({
           {/* Live Receipt Paper Preview */}
           <div className="rounded-3xl border border-[#EAEAE8] bg-white p-5 shadow-[0_2px_10px_rgba(17,17,17,0.03)] space-y-3">
             <div className="text-center pb-3 border-b border-dashed border-[#EAEAE8]">
+              {receiptStore?.showLogo && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={receiptStore.logoUrl || '/logo-kandang-babeh.png'}
+                  alt={receiptStore.businessName || 'KANDANG AYAM BABEH'}
+                  className="mx-auto mb-1.5 h-10 w-auto object-contain grayscale"
+                />
+              )}
               <p className="text-sm font-bold tracking-wide text-[#111111] uppercase">
                 {receiptStore?.businessName || 'KANDANG AYAM BABEH'}
               </p>
@@ -737,6 +794,17 @@ export function PosTerminal({
                       categoryName: item.categoryName,
                       productName: item.productName,
                     });
+                  const itemEligibleDiscounts = availableDiscounts.filter(
+                    (d) =>
+                      !d.targetProductId || d.targetProductId === item.productId
+                  );
+                  const itemDiscountDec = computeCartItemDiscount(
+                    item,
+                    lineSubtotal
+                  );
+                  const qtyBase = new Decimal(item.qtyInput || 0).times(
+                    new Decimal(item.toBaseMultiplier || 1)
+                  );
                   const isEggKgItem =
                     item.unitCode.toLowerCase() === 'kg' &&
                     isEggProduct({
@@ -837,20 +905,66 @@ export function PosTerminal({
                           ))}
                         </div>
                       )}
+
+                      {itemEligibleDiscounts.length > 0 && (
+                        <div className="pt-1 space-y-1">
+                          <select
+                            value={item.discountCode || ''}
+                            onChange={(e) =>
+                              updateCartItemDiscount(item.key, e.target.value)
+                            }
+                            aria-label={`Pilih diskon untuk ${item.productName}`}
+                            className="h-8 w-full rounded-xl border border-[#EAEAE8] bg-white px-2.5 text-[11px] text-[#111111] focus:border-[#111111] focus:outline-none"
+                          >
+                            <option value="">Tanpa diskon item</option>
+                            {itemEligibleDiscounts.map((d) => {
+                              const promoLabel =
+                                d.discountType === 'percentage'
+                                  ? `${Number(d.value)}%`
+                                  : formatRupiah(d.value);
+                              const minReq = d.minQtyBase
+                                ? new Decimal(d.minQtyBase)
+                                : null;
+                              const reqMet = !minReq || qtyBase.gte(minReq);
+                              const minText = minReq
+                                ? ` • Min. ${formatQty(d.minQtyBase || '0')} ${d.targetUnitCode || item.unitCode}${reqMet ? '' : ' (belum cukup)'}`
+                                : '';
+                              return (
+                                <option key={d.id} value={d.code}>
+                                  {d.code} — {d.name} (-{promoLabel}
+                                  {minText})
+                                </option>
+                              );
+                            })}
+                          </select>
+                          {itemDiscountDec.gt(0) && (
+                            <div className="flex justify-between text-[11px] font-medium text-[#166534] tabular-nums">
+                              <span>
+                                Diskon Item ({item.discountCode})
+                              </span>
+                              <span>
+                                -{formatRupiah(itemDiscountDec.toFixed(2))}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
             )}
 
-            {cart.length > 0 && selectedDiscount && discountAmountDec.gt(0) && (
+            {cart.length > 0 && discountAmountDec.gt(0) && (
               <div className="pt-2.5 border-t border-dashed border-[#EAEAE8] space-y-1 text-xs tabular-nums">
                 <div className="flex justify-between text-[#6B6B68]">
                   <span>Subtotal</span>
                   <span>{formatRupiah(subtotalDec.toFixed(2))}</span>
                 </div>
                 <div className="flex justify-between font-medium text-[#166534]">
-                  <span>Diskon ({selectedDiscount.code})</span>
+                  <span>
+                    Diskon Item ({appliedDiscountCodes.join(', ')})
+                  </span>
                   <span>-{formatRupiah(discountAmountDec.toFixed(2))}</span>
                 </div>
                 <div className="flex justify-between font-bold text-[#111111] pt-0.5">
@@ -888,21 +1002,23 @@ export function PosTerminal({
 
             {/* Total Display */}
             <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-1.5">
-              {selectedDiscount && discountAmountDec.gt(0) && (
+              {discountAmountDec.gt(0) && (
                 <div className="space-y-1 border-b border-dashed border-[#EAEAE8] pb-2 text-xs tabular-nums">
                   <div className="flex justify-between text-[#6B6B68]">
                     <span>Subtotal</span>
                     <span>{formatRupiah(subtotalDec.toFixed(2))}</span>
                   </div>
                   <div className="flex justify-between font-medium text-[#166534]">
-                    <span>Potongan ({selectedDiscount.code})</span>
+                    <span>
+                      Diskon Item ({appliedDiscountCodes.join(', ')})
+                    </span>
                     <span>-{formatRupiah(discountAmountDec.toFixed(2))}</span>
                   </div>
                 </div>
               )}
               <div className="flex items-baseline justify-between">
                 <span className="text-xs font-medium text-[#6B6B68]">
-                  {selectedDiscount && discountAmountDec.gt(0)
+                  {discountAmountDec.gt(0)
                     ? 'Total Setelah Diskon'
                     : 'Total Tagihan'}
                 </span>
@@ -1019,32 +1135,8 @@ export function PosTerminal({
               </div>
             )}
 
-            {/* Integrated Discount Dropdown & Notes */}
+            {/* Notes */}
             <div className="space-y-2">
-              <div>
-                <label className="block text-[11px] font-medium text-[#6B6B68] mb-1">
-                  Pilihan Diskon
-                </label>
-                <select
-                  value={discountCode}
-                  onChange={(e) => setDiscountCode(e.target.value)}
-                  disabled={submitting}
-                  className="h-9 w-full rounded-xl border border-[#EAEAE8] bg-[#FAFAF9] px-3 text-xs text-[#111111] focus:border-[#111111] focus:bg-white focus:outline-none"
-                >
-                  <option value="">Tidak pakai diskon</option>
-                  {availableDiscounts.map((d) => {
-                    const promoLabel =
-                      d.discountType === 'percentage'
-                        ? `${Number(d.value)}%`
-                        : formatRupiah(d.value);
-                    return (
-                      <option key={d.id} value={d.code}>
-                        {d.code} — {d.name} (-{promoLabel})
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
               <Input
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
