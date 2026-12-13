@@ -90,12 +90,17 @@ export function validateBranchLocation(
     };
   }
 
-  if (distanceMeters > radiusLimitMeters) {
+  // Account for realistic GPS signal drift (bounded by maxGpsAccuracyMeters) so
+  // in-store devices are not falsely blocked by minor indoor GPS jitter.
+  const effectiveRadiusLimit =
+    radiusLimitMeters + Math.min(Math.max(0, accuracyMeters), maxGpsAccuracyMeters);
+
+  if (distanceMeters > effectiveRadiusLimit) {
     return {
       passed: false,
       status: 'out_of_radius',
       distanceMeters,
-      message: `Lokasi Anda berjarak ${distanceMeters.toFixed(1)} meter dari titik cabang (batas radius ${radiusLimitMeters} meter). Pastikan Anda berada di area toko lalu coba kembali.`,
+      message: `Lokasi Anda berjarak ${distanceMeters.toFixed(1)} meter dari titik cabang (batas radius ${radiusLimitMeters} meter, toleransi GPS ±${Math.round(accuracyMeters)} m). Pastikan Anda berada di area toko lalu coba kembali.`,
     };
   }
 

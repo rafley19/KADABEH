@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne } from 'drizzle-orm';
 import {
   accessPins,
+  authSessions,
   branches,
+  cashierSessions,
   employeeProfiles,
   expenseCategories,
   productCategories,
@@ -47,6 +49,16 @@ async function runInitialMigrationIfNeeded(): Promise<void> {
     await pool.query(
       `ALTER TABLE employee_profiles ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;`
     );
+    // Idempotent upgrade: ensure per-item discount columns exist on discounts & order_items
+    await pool.query(`
+      ALTER TABLE discounts
+        ADD COLUMN IF NOT EXISTS target_product_id UUID REFERENCES products(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS min_qty_base NUMERIC(14,4);
+      ALTER TABLE order_items
+        ADD COLUMN IF NOT EXISTS discount_id UUID REFERENCES discounts(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS discount_code_snapshot TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS discount_amount_idr NUMERIC(14,2) NOT NULL DEFAULT 0.00;
+    `);
     return;
   }
 
@@ -58,6 +70,15 @@ async function runInitialMigrationIfNeeded(): Promise<void> {
   );
   const ddl = await fs.readFile(sqlPath, 'utf-8');
   await pool.query(ddl);
+  await pool.query(`
+    ALTER TABLE discounts
+      ADD COLUMN IF NOT EXISTS target_product_id UUID REFERENCES products(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS min_qty_base NUMERIC(14,4);
+    ALTER TABLE order_items
+      ADD COLUMN IF NOT EXISTS discount_id UUID REFERENCES discounts(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS discount_code_snapshot TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS discount_amount_idr NUMERIC(14,2) NOT NULL DEFAULT 0.00;
+  `);
 }
 
 async function seedDefaultsIfEmpty(): Promise<void> {
@@ -191,6 +212,55 @@ async function seedDefaultsIfEmpty(): Promise<void> {
           .where(eq(employeeProfiles.userId, ownerUser.id));
       }
     }
+  }
+
+  // Archive & safely remove redundant inactive factory-default owner account ("owner@tokoayamtelur.com")
+  const activeReplacementOwner = existingOwners.find(
+    (u) => u.isActive && u.email !== 'owner@tokoayamtelur.com'
+  );
+  const legacyDefaultOwner = existingOwners.find(
+    (u) => u.email === 'owner@tokoayamtelur.com' && (!u.isActive || Boolean(activeReplacementOwner))
+  );
+
+  if (legacyDefaultOwner && activeReplacementOwner && !legacyDefaultOwner.isActive) {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(accessPins)
+        .set({ ownerUserId: activeReplacementOwner.id })
+        .where(eq(accessPins.ownerUserId, legacyDefaultOwner.id));
+      await tx
+        .update(authSessions)
+        .set({ authenticatorUserId: activeReplacementOwner.id })
+        .where(eq(authSessions.authenticatorUserId, legacyDefaultOwner.id));
+      await tx
+        .update(cashierSessions)
+        .set({ authenticatorUserId: activeReplacementOwner.id })
+        .where(eq(cashierSessions.authenticatorUserId, legacyDefaultOwner.id));
+      const [legacyEmp] = await tx
+        .select({ id: employeeProfiles.id })
+        .from(employeeProfiles)
+        .where(eq(employeeProfiles.userId, legacyDefaultOwner.id))
+        .limit(1);
+      if (legacyEmp) {
+        const [replacementEmp] = await tx
+          .select({ id: employeeProfiles.id })
+          .from(employeeProfiles)
+          .where(eq(employeeProfiles.userId, activeReplacementOwner.id))
+          .limit(1);
+        if (replacementEmp) {
+          await tx
+            .delete(employeeProfiles)
+            .where(and(eq(employeeProfiles.id, legacyEmp.id), ne(employeeProfiles.userId, activeReplacementOwner.id)))
+            .catch(() => null);
+        } else {
+          await tx
+            .update(employeeProfiles)
+            .set({ userId: activeReplacementOwner.id, isActive: false, archivedAt: new Date() })
+            .where(eq(employeeProfiles.id, legacyEmp.id));
+        }
+      }
+      await tx.delete(users).where(eq(users.id, legacyDefaultOwner.id)).catch(() => null);
+    });
   }
 
   // Archive redundant/inactive factory-default "Pemilik Toko (Owner)" PIC entry safely
