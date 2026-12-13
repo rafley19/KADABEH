@@ -24,6 +24,7 @@ const createOrderSchema = z.object({
           .string()
           .trim()
           .regex(/^\d+(\.\d{1,4})?$/, 'Jumlah produk tidak valid.'),
+        discountCode: z.string().max(40).optional(),
       })
     )
     .min(1, 'Keranjang belanja minimal berisi 1 produk.'),

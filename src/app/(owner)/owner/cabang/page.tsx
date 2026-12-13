@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
+import { readBestBrowserGpsPosition } from '@/lib/geo/browser-gps';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -142,26 +143,30 @@ export default function OwnerBranchesPage() {
     );
   };
 
-  const captureCurrentGps = (onResult: (lat: string, lng: string) => void) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setErrorMsg('Browser perangkat ini tidak mendukung GPS.');
-      return;
-    }
+  const captureCurrentGps = async (
+    onResult: (lat: string, lng: string) => void
+  ) => {
     setLocatingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        onResult(
-          pos.coords.latitude.toFixed(7),
-          pos.coords.longitude.toFixed(7)
-        );
-        setLocatingGps(false);
-      },
-      () => {
-        setErrorMsg('Gagal membaca GPS. Pastikan izin lokasi browser aktif.');
-        setLocatingGps(false);
-      },
-      { enableHighAccuracy: true, timeout: 15000 }
-    );
+    setErrorMsg(null);
+    try {
+      const reading = await readBestBrowserGpsPosition({
+        sampleWindowMs: 2500,
+        targetAccuracyMeters: 12,
+      });
+      onResult(reading.latitude.toFixed(7), reading.longitude.toFixed(7));
+    } catch (geoErr) {
+      const errObj = geoErr as { code?: number; PERMISSION_DENIED?: number };
+      const isDenied =
+        typeof errObj?.code === 'number' &&
+        errObj.code === (errObj.PERMISSION_DENIED ?? 1);
+      setErrorMsg(
+        isDenied
+          ? 'Izin lokasi ditolak browser. Aktifkan izin lokasi untuk situs ini lalu coba kembali.'
+          : 'Gagal membaca GPS. Pastikan GPS/Lokasi perangkat menyala lalu coba lagi.'
+      );
+    } finally {
+      setLocatingGps(false);
+    }
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {

@@ -18,6 +18,13 @@ const patchSchema = z.object({
     .trim()
     .regex(/^\d+(\.\d{1,2})?$/, 'Nilai diskon tidak valid.')
     .optional(),
+  targetProductId: z.string().uuid().nullable().optional(),
+  minQtyBase: z
+    .string()
+    .trim()
+    .regex(/^(\d+(\.\d{1,4})?)?$/, 'Minimal jumlah pembelian tidak valid.')
+    .nullable()
+    .optional(),
   maxUses: z.number().int().min(1).nullable().optional(),
   isActive: z.boolean().optional(),
 });

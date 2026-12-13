@@ -160,7 +160,10 @@ export default function OwnerReceiptSettingsPage() {
       branchName: selectedBranchName,
       branchAddress: form.address,
       branchPhone: form.phone,
-      store: { ...form },
+      store: {
+        ...form,
+        logoUrl: form.logoUrl || (form.showLogo ? '/logo-kandang-babeh.png' : ''),
+      },
     }),
     [form, selectedBranchName]
   );
@@ -285,8 +288,8 @@ export default function OwnerReceiptSettingsPage() {
                   </div>
                 </div>
 
-                <div className="space-y-2 pt-1">
-                  <div className="flex items-center gap-3">
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex flex-wrap items-center gap-3">
                     <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-3.5 py-1.5 text-xs font-medium text-[#111111]">
                       <ImagePlus className="h-3.5 w-3.5" />
                       {uploadingLogo
@@ -300,18 +303,50 @@ export default function OwnerReceiptSettingsPage() {
                         onChange={handleUploadLogo}
                       />
                     </label>
-                    <label className="flex items-center gap-2 text-xs text-[#111111]">
+                    <label className="flex items-center gap-2 text-xs text-[#111111] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={form.showLogo}
                         onChange={(e) =>
-                          setForm({ ...form, showLogo: e.target.checked })
+                          setForm((prev) => ({
+                            ...prev,
+                            showLogo: e.target.checked,
+                          }))
                         }
                         className="h-4 w-4 accent-[#111111]"
                       />
                       Tampilkan Logo di Struk
                     </label>
                   </div>
+                  {form.showLogo && (
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3 py-2">
+                      <div className="flex items-center gap-2.5">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={form.logoUrl || '/logo-kandang-babeh.png'}
+                          alt="Logo Struk Aktif"
+                          className="h-8 w-8 rounded-lg object-contain bg-white border border-[#EAEAE8] p-0.5"
+                        />
+                        <span className="text-[11px] text-[#6B6B68]">
+                          {form.logoUrl && form.logoUrl !== '/logo-kandang-babeh.png'
+                            ? 'Memakai logo custom yang diunggah'
+                            : 'Memakai logo bawaan Kandang Ayam Babeh'}
+                        </span>
+                      </div>
+                      {form.logoUrl &&
+                        form.logoUrl !== '/logo-kandang-babeh.png' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((prev) => ({ ...prev, logoUrl: '' }))
+                            }
+                            className="text-[11px] font-medium text-[#6B6B68] underline hover:text-[#111111]"
+                          >
+                            Pakai Logo Bawaan
+                          </button>
+                        )}
+                    </div>
+                  )}
                 </div>
 
                 {errorMsg && (

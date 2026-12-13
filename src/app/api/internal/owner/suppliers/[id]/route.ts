@@ -2,7 +2,10 @@ import { z } from 'zod';
 import { getClientIp } from '@/lib/auth/rate-limit';
 import { requireOwnerFull } from '@/lib/permissions/rbac';
 import { handleApiError, okResponse } from '@/lib/utils/api-response';
-import { updateSupplier } from '@/server/services/purchasing.service';
+import {
+  deleteSuppliers,
+  updateSupplier,
+} from '@/server/services/purchasing.service';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,6 +32,23 @@ export async function PATCH(
       ipAddress: getClientIp(request),
     });
     return okResponse(updated);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: { id: string } }
+) {
+  try {
+    const owner = await requireOwnerFull();
+    const res = await deleteSuppliers({
+      supplierIds: [context.params.id],
+      actorUserId: owner.authenticatorUserId,
+      ipAddress: getClientIp(request),
+    });
+    return okResponse(res);
   } catch (err) {
     return handleApiError(err);
   }

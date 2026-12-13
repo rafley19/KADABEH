@@ -8,6 +8,7 @@ import {
   Lock,
   Mail,
   ShieldCheck,
+  Trash2,
   User,
   UserPlus,
 } from 'lucide-react';
@@ -52,6 +53,35 @@ export default function OwnerSettingsPage() {
   const [ownerCreateSuccess, setOwnerCreateSuccess] = React.useState<
     string | null
   >(null);
+  const [deletingOwnerId, setDeletingOwnerId] = React.useState<string | null>(
+    null
+  );
+  const [confirmDeleteOwnerId, setConfirmDeleteOwnerId] = React.useState<
+    string | null
+  >(null);
+
+  const handleDeleteOwnerAccount = async (accId: string) => {
+    if (deletingOwnerId) return;
+    setDeletingOwnerId(accId);
+    setOwnerCreateError(null);
+    setOwnerCreateSuccess(null);
+    try {
+      await apiFetch(`/api/internal/owner/accounts/${accId}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteOwnerId(null);
+      setOwnerCreateSuccess('Akun Owner berhasil dihapus.');
+      await loadAccounts();
+    } catch (err) {
+      setOwnerCreateError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus akun Owner.'
+      );
+    } finally {
+      setDeletingOwnerId(null);
+    }
+  };
 
   const loadAccounts = React.useCallback(async () => {
     try {
@@ -302,24 +332,70 @@ export default function OwnerSettingsPage() {
                 Daftar Akun Owner Terdaftar ({ownerAccounts.length})
               </p>
               <div className="divide-y divide-[#EAEAE8] rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3.5">
-                {ownerAccounts.map((acc) => (
-                  <div
-                    key={acc.id}
-                    className="py-2.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-[#111111] truncate">
-                        {acc.fullName}
-                      </p>
-                      <p className="text-[#6B6B68] truncate">
-                        {acc.email || '-'}
-                      </p>
+                {ownerAccounts.map((acc) => {
+                  const isCurrentLogin =
+                    Boolean(email) &&
+                    acc.email?.toLowerCase() === email.trim().toLowerCase();
+                  const isConfirm = confirmDeleteOwnerId === acc.id;
+                  const isBusy = deletingOwnerId === acc.id;
+
+                  return (
+                    <div
+                      key={acc.id}
+                      className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#111111] truncate">
+                          {acc.fullName}
+                        </p>
+                        <p className="text-[#6B6B68] truncate">
+                          {acc.email || '-'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge variant={acc.isActive ? 'success' : 'secondary'}>
+                          {acc.isActive ? 'Aktif' : 'Nonaktif'}
+                        </Badge>
+                        {!isCurrentLogin && (
+                          isConfirm ? (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => void handleDeleteOwnerAccount(acc.id)}
+                                className="h-7 px-2 text-[11px] bg-[#991B1B] hover:bg-[#7F1D1D] text-white"
+                              >
+                                {isBusy ? 'Menghapus...' : 'Ya, Hapus'}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteOwnerId(null)}
+                                className="h-7 px-2 text-[11px]"
+                              >
+                                Batal
+                              </Button>
+                            </>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setConfirmDeleteOwnerId(acc.id)}
+                              className="h-7 px-2 text-[11px] text-[#991B1B] border-[#FECACA] hover:bg-[#FEF2F2]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Hapus
+                            </Button>
+                          )
+                        )}
+                      </div>
                     </div>
-                    <Badge variant={acc.isActive ? 'success' : 'secondary'}>
-                      {acc.isActive ? 'Aktif' : 'Nonaktif'}
-                    </Badge>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

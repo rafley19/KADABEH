@@ -29,6 +29,10 @@ interface DiscountRow {
   code: string;
   discountType: 'fixed' | 'percentage';
   value: string;
+  targetProductId: string | null;
+  targetProductName: string | null;
+  targetUnitCode: string | null;
+  minQtyBase: string | null;
   maxUses: number | null;
   usedCount: number;
   startsAt: string | null;
@@ -37,8 +41,16 @@ interface DiscountRow {
   createdAt: string;
 }
 
+interface ProductOption {
+  id: string;
+  name: string;
+  sku: string;
+  baseUnitCode: string;
+}
+
 export default function OwnerDiscountsPage() {
   const [discounts, setDiscounts] = React.useState<DiscountRow[]>([]);
+  const [productsList, setProductsList] = React.useState<ProductOption[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
@@ -51,6 +63,8 @@ export default function OwnerDiscountsPage() {
     'fixed'
   );
   const [value, setValue] = React.useState('');
+  const [targetProductId, setTargetProductId] = React.useState('');
+  const [minQtyBase, setMinQtyBase] = React.useState('');
   const [maxUses, setMaxUses] = React.useState('');
   const [isActive, setIsActive] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
@@ -64,10 +78,12 @@ export default function OwnerDiscountsPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await apiFetch<{ discounts: DiscountRow[] }>(
-        '/api/internal/owner/discounts'
-      );
+      const [res, prodRes] = await Promise.all([
+        apiFetch<{ discounts: DiscountRow[] }>('/api/internal/owner/discounts'),
+        apiFetch<{ products: ProductOption[] }>('/api/internal/owner/products'),
+      ]);
       setDiscounts(res.discounts || []);
+      setProductsList(prodRes.products || []);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
@@ -89,6 +105,8 @@ export default function OwnerDiscountsPage() {
     setCode('');
     setDiscountType('fixed');
     setValue('');
+    setTargetProductId(productsList[0]?.id ?? '');
+    setMinQtyBase('');
     setMaxUses('');
     setIsActive(true);
     setFormError(null);
@@ -105,6 +123,10 @@ export default function OwnerDiscountsPage() {
         ? parseThousandsDigits(String(Math.round(Number(d.value))))
         : String(Number(d.value))
     );
+    setTargetProductId(d.targetProductId ?? '');
+    setMinQtyBase(
+      d.minQtyBase ? String(Number(d.minQtyBase)) : ''
+    );
     setMaxUses(d.maxUses !== null ? String(d.maxUses) : '');
     setIsActive(d.isActive);
     setFormError(null);
@@ -118,11 +140,14 @@ export default function OwnerDiscountsPage() {
     setActionNotice(null);
     setSaving(true);
     try {
+      const cleanMinQty = minQtyBase.replace(',', '.').trim();
       const payload = {
         name: name.trim(),
         code: code.trim().toUpperCase(),
         discountType,
         value: value.replace(/[^\d.]/g, ''),
+        targetProductId: targetProductId || null,
+        minQtyBase: cleanMinQty || null,
         maxUses: maxUses ? Number(maxUses) : null,
         isActive,
       };
@@ -282,7 +307,13 @@ export default function OwnerDiscountsPage() {
                       </Badge>
                     </div>
                     <p className="text-xs text-[#6B6B68] tabular-nums">
-                      Potongan:{' '}
+                      Produk:{' '}
+                      <strong>
+                        {d.targetProductName
+                          ? `${d.targetProductName}${d.minQtyBase ? ` (min. ${Number(d.minQtyBase)} ${d.targetUnitCode || ''})` : ''}`
+                          : 'Semua Produk'}
+                      </strong>{' '}
+                      • Potongan:{' '}
                       <strong>
                         {d.discountType === 'percentage'
                           ? `${Number(d.value)}%`
@@ -427,18 +458,55 @@ export default function OwnerDiscountsPage() {
 
               <div>
                 <label className="block text-xs font-medium text-[#6B6B68] mb-1">
-                  Batas Kuota Pemakaian (Kosongkan = Unlimited)
+                  Produk Target Diskon (Per Item)
                 </label>
-                <Input
-                  inputMode="numeric"
-                  value={maxUses}
-                  onChange={(e) =>
-                    setMaxUses(e.target.value.replace(/[^\d]/g, ''))
-                  }
-                  placeholder="Contoh: 50"
-                  className="tabular-nums"
+                <select
+                  value={targetProductId}
+                  onChange={(e) => setTargetProductId(e.target.value)}
                   disabled={saving}
-                />
+                  className="h-11 w-full rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3 text-sm"
+                >
+                  <option value="">Berlaku untuk Semua Item</option>
+                  {productsList.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.baseUnitCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                    Minimal Beli (
+                    {productsList.find((p) => p.id === targetProductId)
+                      ?.baseUnitCode || 'Satuan Dasar'}
+                    )
+                  </label>
+                  <Input
+                    inputMode="decimal"
+                    value={minQtyBase}
+                    onChange={(e) => setMinQtyBase(e.target.value)}
+                    placeholder="Contoh: 2 (opsional)"
+                    className="tabular-nums"
+                    disabled={saving}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                    Batas Kuota (Kosong = Unlimited)
+                  </label>
+                  <Input
+                    inputMode="numeric"
+                    value={maxUses}
+                    onChange={(e) =>
+                      setMaxUses(e.target.value.replace(/[^\d]/g, ''))
+                    }
+                    placeholder="Contoh: 50"
+                    className="tabular-nums"
+                    disabled={saving}
+                  />
+                </div>
               </div>
 
               {editingDiscount && (

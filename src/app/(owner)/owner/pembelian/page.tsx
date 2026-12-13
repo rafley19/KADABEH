@@ -9,6 +9,7 @@ import {
   ImagePlus,
   Loader2,
   PackageCheck,
+  Pencil,
   Plus,
   ShoppingBag,
   Trash2,
@@ -72,6 +73,15 @@ export default function OwnerPurchasesPage() {
 
   // Modal state
   const [modalOpen, setModalOpen] = React.useState(false);
+  const [editingPurchaseId, setEditingPurchaseId] = React.useState<
+    string | null
+  >(null);
+  const [editingPurchaseNumber, setEditingPurchaseNumber] = React.useState('');
+  const [loadingEditId, setLoadingEditId] = React.useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = React.useState(false);
+  const [deletingBulk, setDeletingBulk] = React.useState(false);
+  const [actionNotice, setActionNotice] = React.useState<string | null>(null);
   const [supplierId, setSupplierId] = React.useState('');
   const [paymentMethod, setPaymentMethod] = React.useState<
     'cash' | 'bank_transfer' | 'qris'
@@ -111,6 +121,7 @@ export default function OwnerPurchasesPage() {
         setSelectedBranchId(branchRes.activeBranchId);
       }
       setPurchases(poRes.purchases || []);
+      setSelectedIds([]);
       setSuppliers((supRes.suppliers || []).filter((s) => s.isActive));
       setProducts(prodRes.products || []);
     } catch (err) {
@@ -158,6 +169,8 @@ export default function OwnerPurchasesPage() {
   };
 
   const openCreateModal = () => {
+    setEditingPurchaseId(null);
+    setEditingPurchaseNumber('');
     setSupplierId(suppliers[0]?.id ?? '');
     setPaymentMethod('cash');
     setPaymentStatus('paid');
@@ -218,10 +231,62 @@ export default function OwnerPurchasesPage() {
     }
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openEditModal = async (po: PurchaseRow) => {
+    if (loadingEditId) return;
+    setLoadingEditId(po.id);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<{
+        purchase: {
+          id: string;
+          purchaseNumber: string;
+          supplierId: string;
+          paymentMethod: 'cash' | 'bank_transfer' | 'qris';
+          paymentStatus: 'unpaid' | 'partial' | 'paid';
+          proofUrl: string;
+          notes: string;
+          items: Array<{
+            productId: string;
+            unitId: string;
+            qtyInput: string;
+            unitCostInputIdr: string;
+          }>;
+        };
+      }>(`/api/internal/owner/purchases/${po.id}`);
+      const d = res.purchase;
+      setEditingPurchaseId(d.id);
+      setEditingPurchaseNumber(d.purchaseNumber);
+      setSupplierId(d.supplierId);
+      setPaymentMethod(d.paymentMethod);
+      setPaymentStatus(d.paymentStatus);
+      setProofUrl(d.proofUrl || '');
+      setNotes(d.notes || '');
+      setLines(
+        d.items.map((it) => ({
+          productId: it.productId,
+          unitId: it.unitId,
+          qtyInput: String(Number(it.qtyInput)),
+          unitCostInputIdr: String(Math.round(Number(it.unitCostInputIdr || 0))),
+        }))
+      );
+      setFormError(null);
+      setModalOpen(true);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal memuat detail pembelian.'
+      );
+    } finally {
+      setLoadingEditId(null);
+    }
+  };
+
+  const handleSavePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
     setFormError(null);
+    setActionNotice(null);
     if (!supplierId) {
       setFormError('Pilih supplier terlebih dahulu (tambahkan di menu Supplier).');
       return;
@@ -233,34 +298,97 @@ export default function OwnerPurchasesPage() {
 
     setSaving(true);
     try {
-      await apiFetch('/api/internal/owner/purchases', {
-        method: 'POST',
-        body: JSON.stringify({
-          branchId: selectedBranchId || undefined,
-          supplierId,
-          paymentMethod,
-          paymentStatus,
-          receiveImmediately,
-          proofUrl,
-          notes: notes.trim(),
-          items: lines.map((l) => ({
-            productId: l.productId,
-            unitId: l.unitId,
-            qtyInput: l.qtyInput.replace(',', '.'),
-            unitCostInputIdr: l.unitCostInputIdr.replace(/[^\d]/g, '') || '0',
-          })),
-        }),
-      });
+      const cleanItems = lines.map((l) => ({
+        productId: l.productId,
+        unitId: l.unitId,
+        qtyInput: l.qtyInput.replace(',', '.'),
+        unitCostInputIdr: l.unitCostInputIdr.replace(/[^\d]/g, '') || '0',
+      }));
+      if (editingPurchaseId) {
+        await apiFetch(`/api/internal/owner/purchases/${editingPurchaseId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            supplierId,
+            paymentMethod,
+            paymentStatus,
+            proofUrl,
+            notes: notes.trim(),
+            items: cleanItems,
+          }),
+        });
+        setActionNotice(
+          `Pembelian ${editingPurchaseNumber} berhasil diperbarui.`
+        );
+      } else {
+        await apiFetch('/api/internal/owner/purchases', {
+          method: 'POST',
+          body: JSON.stringify({
+            branchId: selectedBranchId || undefined,
+            supplierId,
+            paymentMethod,
+            paymentStatus,
+            receiveImmediately,
+            proofUrl,
+            notes: notes.trim(),
+            items: cleanItems,
+          }),
+        });
+        setActionNotice('Pembelian stok baru berhasil dicatat.');
+      }
       setModalOpen(false);
+      setEditingPurchaseId(null);
       await loadData();
     } catch (err) {
       setFormError(
         err instanceof ApiClientError
           ? err.message
-          : 'Gagal mencatat pembelian.'
+          : 'Gagal menyimpan data pembelian.'
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const toggleSelectId = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const allSelected =
+    purchases.length > 0 && selectedIds.length === purchases.length;
+
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? [] : purchases.map((p) => p.id));
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0 || deletingBulk) return;
+    setDeletingBulk(true);
+    setErrorMsg(null);
+    setActionNotice(null);
+    try {
+      const res = await apiFetch<{ deletedCount: number }>(
+        '/api/internal/owner/purchases/bulk-delete',
+        {
+          method: 'POST',
+          body: JSON.stringify({ ids: selectedIds }),
+        }
+      );
+      setBulkDeleteOpen(false);
+      setActionNotice(
+        `${res.deletedCount} riwayat pembelian berhasil dihapus dan stok terkait telah disesuaikan.`
+      );
+      await loadData();
+    } catch (err) {
+      setBulkDeleteOpen(false);
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus riwayat pembelian terpilih.'
+      );
+    } finally {
+      setDeletingBulk(false);
     }
   };
 
@@ -334,12 +462,36 @@ export default function OwnerPurchasesPage() {
               </select>
             </div>
           )}
+          {selectedIds.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setBulkDeleteOpen(true)}
+              className="text-[#991B1B] border-[#FECACA] hover:bg-[#FEF2F2]"
+            >
+              <Trash2 className="h-4 w-4" />
+              Hapus Terpilih ({selectedIds.length})
+            </Button>
+          )}
           <Button type="button" onClick={openCreateModal}>
             <Plus className="h-4 w-4" />
             Catat Pembelian
           </Button>
         </div>
       </div>
+
+      {actionNotice && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-4 py-3 text-sm text-[#166534]">
+          <span>{actionNotice}</span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-xs underline"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="flex items-start gap-2 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-4 py-3 text-sm text-[#991B1B]">
@@ -349,11 +501,22 @@ export default function OwnerPurchasesPage() {
       )}
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2">
             <ShoppingBag className="h-4 w-4" />
             Riwayat Pembelian Supplier
           </CardTitle>
+          {purchases.length > 0 && (
+            <label className="flex items-center gap-2 text-xs font-medium text-[#6B6B68] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                className="h-4 w-4 accent-[#111111]"
+              />
+              Pilih Semua
+            </label>
+          )}
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -372,43 +535,62 @@ export default function OwnerPurchasesPage() {
                   key={po.id}
                   className="py-3.5 flex flex-wrap items-center justify-between gap-3"
                 >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-bold text-[#111111] tabular-nums">
-                        {po.purchaseNumber}
-                      </span>
-                      <span className="text-sm font-medium text-[#111111]">
-                        {po.supplierName}
-                      </span>
-                      <Badge
-                        variant={
-                          po.receiveStatus === 'received'
-                            ? 'success'
-                            : 'warning'
-                        }
-                      >
-                        {po.receiveStatus === 'received'
-                          ? 'Diterima (Stok & WAC Updated)'
-                          : 'Menunggu Terima'}
-                      </Badge>
-                      <Badge
-                        variant={
-                          po.paymentStatus === 'paid' ? 'success' : 'secondary'
-                        }
-                      >
-                        {po.paymentStatus === 'paid' ? 'Lunas' : po.paymentStatus}
-                      </Badge>
+                  <div className="flex items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(po.id)}
+                      onChange={() => toggleSelectId(po.id)}
+                      aria-label={`Pilih pembelian ${po.purchaseNumber}`}
+                      className="mt-1 h-4 w-4 accent-[#111111]"
+                    />
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-[#111111] tabular-nums">
+                          {po.purchaseNumber}
+                        </span>
+                        <span className="text-sm font-medium text-[#111111]">
+                          {po.supplierName}
+                        </span>
+                        <Badge
+                          variant={
+                            po.receiveStatus === 'received'
+                              ? 'success'
+                              : 'warning'
+                          }
+                        >
+                          {po.receiveStatus === 'received'
+                            ? 'Diterima (Stok & WAC Updated)'
+                            : 'Menunggu Terima'}
+                        </Badge>
+                        <Badge
+                          variant={
+                            po.paymentStatus === 'paid' ? 'success' : 'secondary'
+                          }
+                        >
+                          {po.paymentStatus === 'paid' ? 'Lunas' : po.paymentStatus}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-[#6B6B68] tabular-nums">
+                        {formatWibDateTime(po.purchaseDate)} • {po.branchName}
+                        {po.notes ? ` • ${po.notes}` : ''}
+                      </p>
                     </div>
-                    <p className="text-xs text-[#6B6B68] tabular-nums">
-                      {formatWibDateTime(po.purchaseDate)} • {po.branchName}
-                      {po.notes ? ` • ${po.notes}` : ''}
-                    </p>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-bold text-[#111111] tabular-nums mr-1">
                       {formatRupiah(po.totalIdr)}
                     </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void openEditModal(po)}
+                      disabled={loadingEditId === po.id || actingId === po.id}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      {loadingEditId === po.id ? 'Memuat...' : 'Ubah'}
+                    </Button>
                     {po.receiveStatus !== 'received' && (
                       <Button
                         type="button"
@@ -449,7 +631,9 @@ export default function OwnerPurchasesPage() {
           <div className="relative z-10 w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-[#111111]">
-                Catat Pembelian Baru
+                {editingPurchaseId
+                  ? `Edit Pembelian ${editingPurchaseNumber}`
+                  : 'Catat Pembelian Baru'}
               </h2>
               <button
                 type="button"
@@ -460,7 +644,7 @@ export default function OwnerPurchasesPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreate} className="space-y-4">
+            <form onSubmit={handleSavePurchase} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[#6B6B68] mb-1">
@@ -636,18 +820,20 @@ export default function OwnerPurchasesPage() {
                 })}
               </div>
 
-              <label className="flex items-center gap-2.5 text-xs text-[#111111] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={receiveImmediately}
-                  onChange={(e) => setReceiveImmediately(e.target.checked)}
-                  className="h-4 w-4 rounded accent-[#111111]"
-                />
-                <span>
-                  Langsung terima barang sekarang (otomatis tambah stok &amp;
-                  hitung ulang HPP WAC)
-                </span>
-              </label>
+              {!editingPurchaseId && (
+                <label className="flex items-center gap-2.5 text-xs text-[#111111] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={receiveImmediately}
+                    onChange={(e) => setReceiveImmediately(e.target.checked)}
+                    className="h-4 w-4 rounded accent-[#111111]"
+                  />
+                  <span>
+                    Langsung terima barang sekarang (otomatis tambah stok &amp;
+                    hitung ulang HPP WAC)
+                  </span>
+                </label>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                 <Input
@@ -688,10 +874,52 @@ export default function OwnerPurchasesPage() {
                 </Button>
                 <Button type="submit" disabled={saving || uploadingProof}>
                   <Check className="h-4 w-4" />
-                  {saving ? 'Menyimpan...' : 'Simpan Pembelian'}
+                  {saving
+                    ? 'Menyimpan...'
+                    : editingPurchaseId
+                      ? 'Simpan Perubahan'
+                      : 'Simpan Pembelian'}
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {bulkDeleteOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#111111]/35"
+            onClick={() => !deletingBulk && setBulkDeleteOpen(false)}
+          />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-xl space-y-4">
+            <h2 className="text-base font-semibold text-[#111111]">
+              Hapus {selectedIds.length} Pembelian Terpilih?
+            </h2>
+            <p className="text-xs text-[#6B6B68] leading-relaxed">
+              Riwayat pembelian yang sudah diterima stoknya akan otomatis menarik
+              kembali penambahan stok cabang terkait dan mencatat mutasi
+              penyesuaian.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setBulkDeleteOpen(false)}
+                disabled={deletingBulk}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleBulkDelete()}
+                disabled={deletingBulk}
+                className="bg-[#991B1B] hover:bg-[#7F1D1D] text-white"
+              >
+                <Trash2 className="h-4 w-4" />
+                {deletingBulk ? 'Menghapus...' : 'Ya, Hapus'}
+              </Button>
+            </div>
           </div>
         </div>
       )}
