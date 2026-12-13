@@ -61,6 +61,11 @@ async function runInitialMigrationIfNeeded(): Promise<void> {
         ADD COLUMN IF NOT EXISTS discount_code_snapshot TEXT NOT NULL DEFAULT '',
         ADD COLUMN IF NOT EXISTS discount_amount_idr NUMERIC(14,2) NOT NULL DEFAULT 0.00;
     `);
+    // Upgrade legacy overly-strict GPS defaults (3m radius / 25m accuracy) so desktop Wi-Fi & mobile GPS work reliably
+    await pool.query(`
+      UPDATE branches SET radius_meters = 50 WHERE radius_meters <= 3;
+      UPDATE branches SET max_gps_accuracy_meters = 600 WHERE max_gps_accuracy_meters <= 25;
+    `);
     return;
   }
 
@@ -103,11 +108,11 @@ async function seedDefaultsIfEmpty(): Promise<void> {
         longitude: (process.env.BRANCH_LONGITUDE || '106.8166667').trim(),
         radiusMeters: Math.max(
           1,
-          parseInt(process.env.BRANCH_RADIUS_METERS || '3', 10) || 3
+          parseInt(process.env.BRANCH_RADIUS_METERS || '50', 10) || 50
         ),
         maxGpsAccuracyMeters: Math.max(
           5,
-          parseInt(process.env.BRANCH_MAX_GPS_ACCURACY_METERS || '25', 10) || 25
+          parseInt(process.env.BRANCH_MAX_GPS_ACCURACY_METERS || '600', 10) || 600
         ),
         allowNegativeStock: false,
         isActive: true,
