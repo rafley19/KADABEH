@@ -16,8 +16,8 @@ const createBranchSchema = z.object({
   phone: z.string().max(40).optional(),
   latitude: z.string().trim(),
   longitude: z.string().trim(),
-  radiusMeters: z.number().int().min(1).max(5000).default(3),
-  maxGpsAccuracyMeters: z.number().int().min(5).max(1000).default(25),
+  radiusMeters: z.number().int().min(1).max(5000).default(50),
+  maxGpsAccuracyMeters: z.number().int().min(5).max(5000).default(600),
   employeePin: z
     .string()
     .trim()
