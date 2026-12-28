@@ -46,6 +46,7 @@ export function ReviseOrderModal({
   }) => void;
 }) {
   const [products, setProducts] = React.useState<CashierProductView[]>([]);
+  const [retailMarkupPercent, setRetailMarkupPercent] = React.useState<number>(10);
   const [loading, setLoading] = React.useState(true);
   const [lines, setLines] = React.useState<ReviseLine[]>([]);
   const [reasonCategory, setReasonCategory] = React.useState(REASON_CATEGORIES[0]);
@@ -62,9 +63,10 @@ export function ReviseOrderModal({
       setLoading(true);
       try {
         const [catalogRes, receiptRes] = await Promise.all([
-          apiFetch<{ products: CashierProductView[] }>(
-            '/api/internal/cashier/products'
-          ),
+          apiFetch<{
+            products: CashierProductView[];
+            retailMarkupPercent?: number;
+          }>('/api/internal/cashier/products'),
           apiFetch<ReceiptSnapshotData>(
             `/api/internal/orders/${sourceOrderId}/receipt`
           ),
@@ -72,6 +74,9 @@ export function ReviseOrderModal({
         if (!active) return;
         const prods = catalogRes.products || [];
         setProducts(prods);
+        if (typeof catalogRes.retailMarkupPercent === 'number') {
+          setRetailMarkupPercent(catalogRes.retailMarkupPercent);
+        }
         setPaymentMethod(receiptRes.payment.method);
 
         const initialLines: ReviseLine[] = [];
@@ -148,12 +153,14 @@ export function ReviseOrderModal({
         qtyInput: qtyNum,
         unitPriceIdr: opt.salePriceIdr || '0',
         unitCode: opt.unitCode,
+        isDefaultSaleUnit: opt.isDefaultSaleUnit,
+        markupPercent: retailMarkupPercent,
         categoryName: p?.categoryName,
         productName: p?.name,
       });
       return sum + Number(lineSubtotal.toFixed(2));
     }, 0);
-  }, [lines, products]);
+  }, [lines, products, retailMarkupPercent]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

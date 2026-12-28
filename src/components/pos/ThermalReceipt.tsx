@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { Printer, X } from 'lucide-react';
-import { formatRupiah, formatWibDateTime, isEggProduct } from '@/lib/money';
+import { formatRupiah, formatWibDateTime } from '@/lib/money';
 import type { ReceiptSnapshotData } from '@/server/services/order.service';
 import { Button } from '@/components/ui/button';
 
@@ -148,10 +148,7 @@ export function ThermalReceiptPaper({
       <div className="py-2.5 space-y-2 border-b border-dashed border-[#D4D4D0]">
         {receipt.items.map((item) => {
           const hideMarkupUnitPrice =
-            item.unitCode.toLowerCase() === 'kg' &&
-            Number(item.qtyInput) > 0 &&
-            Number(item.qtyInput) < 1 &&
-            isEggProduct({ productName: item.productName });
+            Number(item.qtyInput) > 0 && Number(item.qtyInput) < 1;
           const itemDiscountAmt = Number(item.discountAmountIdr || 0);
 
           return (

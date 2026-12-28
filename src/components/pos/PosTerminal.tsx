@@ -21,7 +21,6 @@ import {
   computeOrderLinePricing,
   formatRupiah,
   formatThousandsId,
-  isEggProduct,
   parseThousandsDigits,
 } from '@/lib/money';
 import type { CashierProductView, ProductSaleOption } from '@/server/services/catalog.service';
@@ -77,6 +76,7 @@ interface CartItem {
   unitId: string;
   unitCode: string;
   allowDecimal: boolean;
+  isDefaultSaleUnit: boolean;
   toBaseMultiplier: string;
   unitPriceIdr: string;
   qtyInput: string;
@@ -116,6 +116,8 @@ export function PosTerminal({
     React.useState<string>(branchName);
   const [receiptStore, setReceiptStore] =
     React.useState<ReceiptStorePreview | null>(null);
+  const [retailMarkupPercent, setRetailMarkupPercent] =
+    React.useState<number>(10);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
 
@@ -159,6 +161,7 @@ export function PosTerminal({
             branchName?: string;
             branches?: BranchOption[];
             receiptStore?: ReceiptStorePreview;
+            retailMarkupPercent?: number;
             products: CashierProductView[];
             categories: CategoryItem[];
           }>(`/api/internal/cashier/products${qs}`),
@@ -170,6 +173,9 @@ export function PosTerminal({
         if (res.branchName) setActiveBranchName(res.branchName);
         if (res.branches && res.branches.length > 0) setBranches(res.branches);
         if (res.receiptStore) setReceiptStore(res.receiptStore);
+        if (typeof res.retailMarkupPercent === 'number') {
+          setRetailMarkupPercent(res.retailMarkupPercent);
+        }
         setProducts(res.products || []);
         setCategories(res.categories || []);
         setAvailableDiscounts(discRes.discounts || []);
@@ -241,6 +247,7 @@ export function PosTerminal({
           unitId: opt.unitId,
           unitCode: opt.unitCode,
           allowDecimal: opt.allowDecimal,
+          isDefaultSaleUnit: opt.isDefaultSaleUnit,
           toBaseMultiplier: opt.toBaseMultiplier,
           unitPriceIdr: opt.salePriceIdr,
           qtyInput: '1',
@@ -334,12 +341,14 @@ export function PosTerminal({
         qtyInput: item.qtyInput || 0,
         unitPriceIdr: item.unitPriceIdr || 0,
         unitCode: item.unitCode,
+        isDefaultSaleUnit: item.isDefaultSaleUnit,
+        markupPercent: retailMarkupPercent,
         categoryName: item.categoryName,
         productName: item.productName,
       });
       return acc.plus(lineSubtotal);
     }, new Decimal(0));
-  }, [cart]);
+  }, [cart, retailMarkupPercent]);
 
   const { discountAmountDec, appliedDiscountCodes } = React.useMemo(() => {
     let totalDisc = new Decimal(0);
@@ -349,6 +358,8 @@ export function PosTerminal({
         qtyInput: item.qtyInput || 0,
         unitPriceIdr: item.unitPriceIdr || 0,
         unitCode: item.unitCode,
+        isDefaultSaleUnit: item.isDefaultSaleUnit,
+        markupPercent: retailMarkupPercent,
         categoryName: item.categoryName,
         productName: item.productName,
       });
@@ -364,7 +375,7 @@ export function PosTerminal({
       discountAmountDec: totalDisc.toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
       appliedDiscountCodes: codes,
     };
-  }, [cart, computeCartItemDiscount]);
+  }, [cart, computeCartItemDiscount, retailMarkupPercent]);
 
   const finalTotalDec = React.useMemo(() => {
     const total = subtotalDec.minus(discountAmountDec);
@@ -791,6 +802,8 @@ export function PosTerminal({
                       qtyInput: item.qtyInput || 0,
                       unitPriceIdr: item.unitPriceIdr || 0,
                       unitCode: item.unitCode,
+                      isDefaultSaleUnit: item.isDefaultSaleUnit,
+                      markupPercent: retailMarkupPercent,
                       categoryName: item.categoryName,
                       productName: item.productName,
                     });
@@ -805,12 +818,9 @@ export function PosTerminal({
                   const qtyBase = new Decimal(item.qtyInput || 0).times(
                     new Decimal(item.toBaseMultiplier || 1)
                   );
-                  const isEggKgItem =
-                    item.unitCode.toLowerCase() === 'kg' &&
-                    isEggProduct({
-                      categoryName: item.categoryName,
-                      productName: item.productName,
-                    });
+                  const isFractionalKgItem =
+                    item.allowDecimal &&
+                    item.unitCode.toLowerCase() === 'kg';
 
                   return (
                     <div
@@ -826,7 +836,8 @@ export function PosTerminal({
                             {formatRupiah(item.unitPriceIdr)} / {item.unitCode}
                             {isRetailMarkupApplied && (
                               <span className="ml-1.5 inline-block rounded-full bg-[#FEF3C7] text-[#92400E] px-1.5 py-0.5 text-[9px] font-semibold">
-                                Eceran +10% (&lt;1 kg)
+                                Eceran +{retailMarkupPercent}% (&lt;1{' '}
+                                {item.unitCode})
                               </span>
                             )}
                           </p>
@@ -884,7 +895,7 @@ export function PosTerminal({
                         </span>
                       </div>
 
-                      {isEggKgItem && (
+                      {isFractionalKgItem && (
                         <div className="flex items-center gap-1 pt-0.5">
                           <span className="text-[10px] text-[#6B6B68] mr-1">
                             Pilih cepat:
