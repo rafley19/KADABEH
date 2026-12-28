@@ -8,6 +8,7 @@ import { verifyEmployeeBranchLocation } from '@/server/services/auth.service';
 export const dynamic = 'force-dynamic';
 
 const locationSchema = z.object({
+  branchId: z.string().uuid().nullable().optional(),
   latitude: z.number().nullable().optional(),
   longitude: z.number().nullable().optional(),
   accuracyMeters: z.number().nullable().optional(),
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
       challengeSessionId: challenge.id,
       challengeKind: challenge.sessionKind,
       branchId: challenge.branchId,
+      requestedBranchId: body.branchId,
       pinId: challenge.pinId,
       latitude: body.latitude,
       longitude: body.longitude,

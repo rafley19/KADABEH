@@ -25,13 +25,14 @@ export async function GET(request: Request) {
         targetBranchId = activeSession.branchId;
       }
     } else if (challenge) {
-      if (challenge.sessionKind === 'owner_pin_challenge') {
-        targetBranchId = requestedBranchId || challenge.branchId;
-      } else if (challenge.sessionKind === 'employee_location_passed') {
+      if (
+        challenge.sessionKind === 'owner_location_passed' ||
+        challenge.sessionKind === 'employee_location_passed'
+      ) {
         targetBranchId = challenge.branchId;
       } else {
         throw new ForbiddenError(
-          'Verifikasi lokasi cabang diperlukan sebelum memilih PIC.'
+          'Verifikasi lokasi GPS cabang diperlukan sebelum memilih PIC.'
         );
       }
     } else {
