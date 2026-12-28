@@ -37,14 +37,17 @@ export function isEggProduct(params: {
 }
 
 /**
- * Computes line pricing including retail markup (+10% rounded up to whole thousands)
- * when buying egg products in unit `kg` under 1 kg (e.g. 0.5 kg, 0.25 kg).
- * Purchases >= 1 kg or in non-kg units (e.g. butir, tray) use the exact configured unit price.
+ * Computes line pricing including configurable retail markup (+N% rounded up to whole thousands)
+ * when buying fractional quantities under 1 unit (e.g. < 1 kg or < 1 default unit: 0.5 kg, 0.25 kg)
+ * across all product categories (Ayam, Telur, Daging, Olahan, etc.).
+ * Purchases >= 1 or integer units (e.g. butir, ekor, tray) use the exact configured unit price.
  */
 export function computeOrderLinePricing(params: {
   qtyInput: string | number | Decimal;
   unitPriceIdr: string | number | Decimal;
   unitCode: string;
+  isDefaultSaleUnit?: boolean;
+  markupPercent?: number;
   categoryName?: string | null;
   productName?: string | null;
 }): {
@@ -63,18 +66,20 @@ export function computeOrderLinePricing(params: {
       : '0';
   const qty = toDecimal(safeQtyStr);
   const basePrice = toDecimal(params.unitPriceIdr);
-  const isKgUnderOne =
-    params.unitCode.trim().toLowerCase() === 'kg' && qty.gt(0) && qty.lt(1);
+  const pct =
+    params.markupPercent !== undefined && Number.isFinite(params.markupPercent)
+      ? Math.max(0, Math.min(100, params.markupPercent))
+      : 10;
 
-  if (
-    isKgUnderOne &&
-    isEggProduct({
-      categoryName: params.categoryName,
-      productName: params.productName,
-    })
-  ) {
-    // 10% retail markup rounded up to nearest Rp 1.000 (e.g. 10.250 -> 11.000)
-    const rawSubtotal = qty.times(basePrice).times(new Decimal('1.1'));
+  const isFractionalTargetUnit =
+    (params.unitCode.trim().toLowerCase() === 'kg' ||
+      Boolean(params.isDefaultSaleUnit)) &&
+    qty.gt(0) &&
+    qty.lt(1);
+
+  if (isFractionalTargetUnit && pct > 0 && basePrice.gt(0)) {
+    const markupMultiplier = new Decimal(1).plus(new Decimal(pct).div(100));
+    const rawSubtotal = qty.times(basePrice).times(markupMultiplier);
     const roundedSubtotal = rawSubtotal.div(1000).ceil().times(1000);
     const effectiveUnitPrice = roundedSubtotal
       .div(qty)
