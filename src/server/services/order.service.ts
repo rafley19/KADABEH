@@ -734,18 +734,35 @@ export async function createPosOrder(
       paymentStatus = 'waiting_verification';
     }
 
-    // Generate next sequential order number (starting at 1001)
+    // Generate next sequential order number: KAB{YY}{0001} based on Asia/Jakarta (WIB) year
+    const now = new Date();
+    const wibYear2 = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+    })
+      .format(now)
+      .slice(-2);
+    const orderPrefix = `KAB${wibYear2}`;
+    const orderRegex = `^${orderPrefix}[0-9]+$`;
+
+    // Serialize per-year sequence generation inside the current transaction
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${orderPrefix}))`
+    );
+
     const seqRes = await tx.execute(
-      sql`SELECT COALESCE(MAX(CAST(order_number AS BIGINT)), 1000) AS max_num
+      sql`SELECT COALESCE(
+            MAX(CAST(SUBSTRING(order_number FROM 6) AS BIGINT)),
+            0
+          ) AS max_num
           FROM orders
-          WHERE order_number ~ '^[0-9]+$'`
+          WHERE order_number ~ ${orderRegex}`
     );
     const maxNum = Number(
       (seqRes.rows[0] as { max_num?: string | number } | undefined)?.max_num ??
-        1000
+        0
     );
-    const orderNumber = String(maxNum + 1);
-    const now = new Date();
+    const orderNumber = `${orderPrefix}${String(maxNum + 1).padStart(4, '0')}`;
 
     const [createdOrder] = await tx
       .insert(orders)
