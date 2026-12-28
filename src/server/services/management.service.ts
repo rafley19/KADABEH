@@ -1403,6 +1403,9 @@ export async function requestOwnerContactChangeVerification(input: {
     .where(eq(users.id, input.ownerUserId))
     .limit(1);
   if (!owner) throw new NotFoundError('Akun Owner tidak ditemukan.');
+  if (!owner.passwordHash) {
+    throw new ValidationError('Akun Owner belum memiliki password login.');
+  }
 
   const passwordValid = await verifySecret(
     input.currentPassword,
