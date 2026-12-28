@@ -1,6 +1,9 @@
 import { requireAuthSession } from '@/lib/permissions/rbac';
 import { getCatalogMeta, listProductsForCashier } from '@/server/services/catalog.service';
-import { getReceiptSettingsForOwner } from '@/server/services/management.service';
+import {
+  getReceiptSettingsForOwner,
+  getRetailMarkupPercent,
+} from '@/server/services/management.service';
 import { ForbiddenError } from '@/lib/utils/errors';
 import { handleApiError, okResponse } from '@/lib/utils/api-response';
 
@@ -25,9 +28,10 @@ export async function GET(request: Request) {
       throw new ForbiddenError('Cabang operasional tidak ditemukan.');
     }
 
-    const [catalog, receiptData] = await Promise.all([
+    const [catalog, receiptData, retailMarkupPercent] = await Promise.all([
       listProductsForCashier(targetBranchId),
       getReceiptSettingsForOwner(targetBranchId),
+      getRetailMarkupPercent(),
     ]);
 
     const activeBranch = meta.branches.find((b) => b.id === targetBranchId) ?? null;
@@ -37,6 +41,7 @@ export async function GET(request: Request) {
       branchName: activeBranch?.name ?? receiptData.branchName,
       branches: session.sessionKind === 'owner_full' ? meta.branches : [],
       receiptStore: receiptData.settings,
+      retailMarkupPercent,
       products: catalog.products,
       categories: meta.categories,
     });
