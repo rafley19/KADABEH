@@ -7,6 +7,10 @@ import {
   listProductsForOwner,
   updateProductSalePrice,
 } from '@/server/services/catalog.service';
+import {
+  getRetailMarkupPercent,
+  updateRetailMarkupPercent,
+} from '@/server/services/management.service';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,19 +23,25 @@ const updatePriceSchema = z.object({
     .regex(/^\d+(\.\d{1,2})?$/, 'Harga jual tidak valid.'),
 });
 
+const updateMarkupSchema = z.object({
+  percent: z.number().min(0).max(100),
+});
+
 export async function GET(request: Request) {
   try {
     await requireOwnerFull();
     const url = new URL(request.url);
     const branchId = url.searchParams.get('branchId');
-    const [catalog, history] = await Promise.all([
+    const [catalog, history, retailMarkupPercent] = await Promise.all([
       listProductsForOwner(branchId),
       listPriceHistoryForOwner(50),
+      getRetailMarkupPercent(),
     ]);
     return okResponse({
       branchId: catalog.branchId,
       products: catalog.products,
       history,
+      retailMarkupPercent,
     });
   } catch (err) {
     return handleApiError(err);
@@ -48,6 +58,21 @@ export async function POST(request: Request) {
       ipAddress: getClientIp(request),
     });
     return okResponse(created, 201);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const owner = await requireOwnerFull();
+    const body = updateMarkupSchema.parse(await request.json());
+    const res = await updateRetailMarkupPercent({
+      percent: body.percent,
+      actorUserId: owner.authenticatorUserId,
+      ipAddress: getClientIp(request),
+    });
+    return okResponse(res);
   } catch (err) {
     return handleApiError(err);
   }
