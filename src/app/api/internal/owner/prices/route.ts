@@ -32,15 +32,45 @@ export async function GET(request: Request) {
     await requireOwnerFull();
     const url = new URL(request.url);
     const branchId = url.searchParams.get('branchId');
-    const [catalog, history, retailMarkupPercent] = await Promise.all([
+
+    const rawYear = url.searchParams.get('historyYear');
+    const parsedYear = rawYear ? Number(rawYear) : null;
+    const historyYear =
+      parsedYear && Number.isInteger(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100
+        ? parsedYear
+        : null;
+
+    const rawMonth = url.searchParams.get('historyMonth');
+    const parsedMonth = rawMonth ? Number(rawMonth) : null;
+    const historyMonth =
+      parsedMonth && Number.isInteger(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12
+        ? parsedMonth
+        : null;
+
+    const historyProductId =
+      url.searchParams.get('historyProductId')?.trim() || null;
+
+    const rawSort = url.searchParams.get('historySort');
+    const historySort: 'newest' | 'highest' | 'lowest' =
+      rawSort === 'highest' || rawSort === 'lowest' ? rawSort : 'newest';
+
+    const [catalog, historyRes, retailMarkupPercent] = await Promise.all([
       listProductsForOwner(branchId),
-      listPriceHistoryForOwner(50),
+      listPriceHistoryForOwner({
+        limit: 200,
+        year: historyYear,
+        month: historyMonth,
+        productId: historyProductId,
+        sort: historySort,
+      }),
       getRetailMarkupPercent(),
     ]);
     return okResponse({
       branchId: catalog.branchId,
       products: catalog.products,
-      history,
+      history: historyRes.items,
+      historyYears: historyRes.availableYears,
+      historyTotal: historyRes.totalFiltered,
       retailMarkupPercent,
     });
   } catch (err) {
