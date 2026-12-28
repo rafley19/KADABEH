@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import {
   accessPins,
+  appSettings,
   auditLogs,
   authSessions,
   branches,
@@ -1513,4 +1514,72 @@ export async function listAuditLogsForOwner(options?: {
     ...r,
     createdAt: r.createdAt.toISOString(),
   }));
+}
+
+// ============================================================================
+// RETAIL ECERAN MARKUP (< 1 KG / DEFAULT UNIT)
+// ============================================================================
+
+const RETAIL_MARKUP_KEY = 'retail_markup_percent';
+
+export async function getRetailMarkupPercent(): Promise<number> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+  const [row] = await db
+    .select({ valueJson: appSettings.valueJson })
+    .from(appSettings)
+    .where(eq(appSettings.key, RETAIL_MARKUP_KEY))
+    .limit(1);
+
+  const raw = (row?.valueJson as { percent?: unknown } | undefined)?.percent;
+  const num = Number(raw);
+  if (Number.isFinite(num) && num >= 0 && num <= 100) {
+    return num;
+  }
+  return 10;
+}
+
+export async function updateRetailMarkupPercent(input: {
+  percent: number;
+  actorUserId: string | null;
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+  const num = Number(input.percent);
+  if (!Number.isFinite(num) || num < 0 || num > 100) {
+    throw new ValidationError('Persentase kenaikan eceran harus antara 0% hingga 100%.');
+  }
+  const cleanPercent = Math.round(num * 100) / 100;
+  const prevPercent = await getRetailMarkupPercent();
+  const now = new Date();
+
+  await db
+    .insert(appSettings)
+    .values({
+      key: RETAIL_MARKUP_KEY,
+      valueJson: { percent: cleanPercent },
+      updatedBy: input.actorUserId,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: appSettings.key,
+      set: {
+        valueJson: { percent: cleanPercent },
+        updatedBy: input.actorUserId,
+        updatedAt: now,
+      },
+    });
+
+  await logAudit({
+    actorUserId: input.actorUserId,
+    action: 'RETAIL_MARKUP_UPDATED',
+    entityType: 'app_settings',
+    entityId: RETAIL_MARKUP_KEY,
+    beforeJson: { percent: prevPercent },
+    afterJson: { percent: cleanPercent },
+    ipAddress: input.ipAddress,
+  });
+
+  return { percent: cleanPercent };
 }

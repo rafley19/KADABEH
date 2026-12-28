@@ -33,6 +33,7 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { logAudit } from './audit.service';
+import { getRetailMarkupPercent } from './management.service';
 
 export interface CreateOrderItemInput {
   productId: string;
@@ -400,6 +401,7 @@ export async function createPosOrder(
       discountAmount: Decimal;
     }> = [];
 
+    const retailMarkupPercent = await getRetailMarkupPercent();
     const totalDemandByProduct = new Map<string, Decimal>();
 
     for (const item of input.items) {
@@ -449,6 +451,9 @@ export async function createPosOrder(
         qtyInput,
         unitPriceIdr: rawUnitPrice,
         unitCode: unit.code,
+        isDefaultSaleUnit:
+          unit.id === prod.baseUnitId || Boolean(conv?.isDefaultSaleUnit),
+        markupPercent: retailMarkupPercent,
         categoryName: catMap.get(prod.categoryId),
         productName: prod.name,
       });

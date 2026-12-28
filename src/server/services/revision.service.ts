@@ -29,6 +29,7 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { logAudit } from './audit.service';
+import { getRetailMarkupPercent } from './management.service';
 import { getReceiptData, type ReceiptSnapshotData } from './order.service';
 
 export interface RevisionItemInput {
@@ -212,6 +213,7 @@ export async function reportAndReviseOrder(
     }
 
     // Prepare new revised order items & new stock demand
+    const retailMarkupPercent = await getRetailMarkupPercent();
     const newDemandByProduct = new Map<string, Decimal>();
     const preparedNewLines: Array<{
       productId: string;
@@ -271,6 +273,9 @@ export async function reportAndReviseOrder(
         qtyInput,
         unitPriceIdr: rawUnitPrice,
         unitCode: unit.code,
+        isDefaultSaleUnit:
+          unit.id === prod.baseUnitId || Boolean(conv?.isDefaultSaleUnit),
+        markupPercent: retailMarkupPercent,
         categoryName: catMap.get(prod.categoryId),
         productName: prod.name,
       });
