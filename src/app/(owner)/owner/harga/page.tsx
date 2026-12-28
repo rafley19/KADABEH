@@ -8,6 +8,7 @@ import {
   Loader2,
   Pencil,
   Percent,
+  RotateCcw,
   Search,
   X,
 } from 'lucide-react';
@@ -42,12 +43,39 @@ interface PriceHistoryItem {
   effectiveUntil: string | null;
 }
 
+const MONTH_OPTIONS = [
+  { value: '1', label: 'Januari' },
+  { value: '2', label: 'Februari' },
+  { value: '3', label: 'Maret' },
+  { value: '4', label: 'April' },
+  { value: '5', label: 'Mei' },
+  { value: '6', label: 'Juni' },
+  { value: '7', label: 'Juli' },
+  { value: '8', label: 'Agustus' },
+  { value: '9', label: 'September' },
+  { value: '10', label: 'Oktober' },
+  { value: '11', label: 'November' },
+  { value: '12', label: 'Desember' },
+];
+
 export default function OwnerPricesPage() {
   const [products, setProducts] = React.useState<OwnerProductView[]>([]);
   const [history, setHistory] = React.useState<PriceHistoryItem[]>([]);
+  const [historyYears, setHistoryYears] = React.useState<number[]>([]);
+  const [historyTotal, setHistoryTotal] = React.useState<number>(0);
   const [loading, setLoading] = React.useState(true);
+  const [historyLoading, setHistoryLoading] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+
+  // Price history filters
+  const [historyYear, setHistoryYear] = React.useState('');
+  const [historyMonth, setHistoryMonth] = React.useState('');
+  const [historyProductId, setHistoryProductId] = React.useState('');
+  const [historySort, setHistorySort] = React.useState<
+    'newest' | 'highest' | 'lowest'
+  >('newest');
+  const initialLoadedRef = React.useRef(false);
 
   // Edit price modal
   const [target, setTarget] = React.useState<{
@@ -70,19 +98,42 @@ export default function OwnerPricesPage() {
   const [markupNotice, setMarkupNotice] = React.useState<string | null>(null);
 
   const loadData = React.useCallback(async () => {
-    setLoading(true);
+    const isInitial = !initialLoadedRef.current;
+    if (isInitial) {
+      setLoading(true);
+    } else {
+      setHistoryLoading(true);
+    }
     setErrorMsg(null);
     try {
+      const qs = new URLSearchParams();
+      if (historyYear) qs.set('historyYear', historyYear);
+      if (historyMonth) qs.set('historyMonth', historyMonth);
+      if (historyProductId) qs.set('historyProductId', historyProductId);
+      if (historySort !== 'newest') qs.set('historySort', historySort);
+      const url = qs.toString()
+        ? `/api/internal/owner/prices?${qs.toString()}`
+        : '/api/internal/owner/prices';
+
       const res = await apiFetch<{
         products: OwnerProductView[];
         history: PriceHistoryItem[];
+        historyYears?: number[];
+        historyTotal?: number;
         retailMarkupPercent?: number;
-      }>('/api/internal/owner/prices');
+      }>(url);
       setProducts(res.products || []);
       setHistory(res.history || []);
+      setHistoryYears(res.historyYears || []);
+      setHistoryTotal(
+        typeof res.historyTotal === 'number'
+          ? res.historyTotal
+          : (res.history || []).length
+      );
       if (typeof res.retailMarkupPercent === 'number') {
         setRetailMarkupPercent(res.retailMarkupPercent);
       }
+      initialLoadedRef.current = true;
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
@@ -91,8 +142,9 @@ export default function OwnerPricesPage() {
       );
     } finally {
       setLoading(false);
+      setHistoryLoading(false);
     }
-  }, []);
+  }, [historyYear, historyMonth, historyProductId, historySort]);
 
   React.useEffect(() => {
     void loadData();
@@ -347,18 +399,111 @@ export default function OwnerPricesPage() {
 
       {/* Price History */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <History className="h-4 w-4" />
-            Riwayat Perubahan Harga Terbaru
-          </CardTitle>
+        <CardHeader className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2">
+              <History className="h-4 w-4" />
+              Riwayat Perubahan Harga Terbaru
+              <Badge variant="secondary" className="text-[11px] tabular-nums">
+                {historyTotal} data
+              </Badge>
+            </CardTitle>
+            {(historyYear ||
+              historyMonth ||
+              historyProductId ||
+              historySort !== 'newest') && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setHistoryYear('');
+                  setHistoryMonth('');
+                  setHistoryProductId('');
+                  setHistorySort('newest');
+                }}
+                className="h-8 text-xs"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset Filter
+              </Button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <select
+              aria-label="Filter Tahun"
+              value={historyYear}
+              onChange={(e) => setHistoryYear(e.target.value)}
+              className="h-9 rounded-2xl border border-[#EAEAE8] bg-white px-3 text-xs text-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/15"
+            >
+              <option value="">Semua Tahun</option>
+              {historyYears.map((yr) => (
+                <option key={yr} value={String(yr)}>
+                  Tahun {yr}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter Bulan"
+              value={historyMonth}
+              onChange={(e) => setHistoryMonth(e.target.value)}
+              className="h-9 rounded-2xl border border-[#EAEAE8] bg-white px-3 text-xs text-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/15"
+            >
+              <option value="">Semua Bulan</option>
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter Item Produk"
+              value={historyProductId}
+              onChange={(e) => setHistoryProductId(e.target.value)}
+              className="h-9 rounded-2xl border border-[#EAEAE8] bg-white px-3 text-xs text-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/15"
+            >
+              <option value="">Semua Item</option>
+              {[...products]
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+
+            <select
+              aria-label="Urutan Harga"
+              value={historySort}
+              onChange={(e) =>
+                setHistorySort(
+                  e.target.value as 'newest' | 'highest' | 'lowest'
+                )
+              }
+              className="h-9 rounded-2xl border border-[#EAEAE8] bg-white px-3 text-xs text-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111]/15"
+            >
+              <option value="newest">Urutkan: Terbaru</option>
+              <option value="highest">Urutkan: Harga Tertinggi</option>
+              <option value="lowest">Urutkan: Harga Terendah</option>
+            </select>
+          </div>
         </CardHeader>
         <CardContent>
-          {history.length === 0 ? (
-            <p className="text-sm text-[#6B6B68]">Belum ada riwayat harga.</p>
+          {historyLoading ? (
+            <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#6B6B68]">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Menyaring riwayat harga...
+            </div>
+          ) : history.length === 0 ? (
+            <p className="text-sm text-[#6B6B68]">
+              Tidak ada riwayat harga yang cocok dengan filter yang dipilih.
+            </p>
           ) : (
             <div className="space-y-2">
-              {history.slice(0, 20).map((item) => (
+              {history.map((item) => (
                 <div
                   key={item.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-4 py-2.5 text-xs"

@@ -7,6 +7,8 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Phone,
+  Send,
   ShieldCheck,
   Trash2,
   User,
@@ -27,11 +29,35 @@ import {
 export default function OwnerSettingsPage() {
   const [fullName, setFullName] = React.useState('');
   const [email, setEmail] = React.useState('');
+  const [phone, setPhone] = React.useState('');
   const [newOwnerPin, setNewOwnerPin] = React.useState('');
   const [newPassword, setNewPassword] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
+
+  // Verified Email & Phone change (2-step OTP)
+  const [newContactEmail, setNewContactEmail] = React.useState('');
+  const [newContactPhone, setNewContactPhone] = React.useState('');
+  const [verifyChannel, setVerifyChannel] = React.useState<'email' | 'phone'>(
+    'email'
+  );
+  const [currentPasswordForVerify, setCurrentPasswordForVerify] =
+    React.useState('');
+  const [requestingOtp, setRequestingOtp] = React.useState(false);
+  const [pendingVerify, setPendingVerify] = React.useState<{
+    channel: 'email' | 'phone';
+    targetMasked: string;
+    expiresAt: string;
+    deliveryMode: 'email_sent' | 'standalone';
+    verificationCode?: string;
+  } | null>(null);
+  const [otpInput, setOtpInput] = React.useState('');
+  const [confirmingOtp, setConfirmingOtp] = React.useState(false);
+  const [contactError, setContactError] = React.useState<string | null>(null);
+  const [contactSuccess, setContactSuccess] = React.useState<string | null>(
+    null
+  );
 
   // Secondary Owner accounts sharing Owner PIN
   const [ownerAccounts, setOwnerAccounts] = React.useState<
@@ -105,11 +131,12 @@ export default function OwnerSettingsPage() {
     (async () => {
       try {
         const res = await apiFetch<{
-          profile: { fullName: string; email: string | null };
+          profile: { fullName: string; email: string | null; phone?: string };
         }>('/api/internal/owner/settings/security');
         if (!active) return;
         setFullName(res.profile.fullName || '');
         setEmail(res.profile.email || '');
+        setPhone(res.profile.phone || '');
       } catch {
         // Non-blocking fallback
       }
@@ -163,6 +190,97 @@ export default function OwnerSettingsPage() {
     }
   };
 
+  const handleRequestContactOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (requestingOtp) return;
+    setContactError(null);
+    setContactSuccess(null);
+
+    if (!newContactEmail.trim() && !newContactPhone.trim()) {
+      setContactError(
+        'Masukkan Email baru dan/atau Nomor HP baru terlebih dahulu.'
+      );
+      return;
+    }
+    if (!currentPasswordForVerify) {
+      setContactError('Masukkan Password Owner saat ini untuk keamanan.');
+      return;
+    }
+
+    setRequestingOtp(true);
+    try {
+      const res = await apiFetch<{
+        channel: 'email' | 'phone';
+        targetMasked: string;
+        expiresAt: string;
+        deliveryMode: 'email_sent' | 'standalone';
+        verificationCode?: string;
+      }>('/api/internal/owner/settings/contact-verification', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: currentPasswordForVerify,
+          newEmail: newContactEmail.trim() || undefined,
+          newPhone: newContactPhone.trim() || undefined,
+          channel: verifyChannel,
+        }),
+      });
+      setPendingVerify(res);
+      setOtpInput('');
+      setCurrentPasswordForVerify('');
+    } catch (err) {
+      setContactError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menerbitkan kode verifikasi.'
+      );
+    } finally {
+      setRequestingOtp(false);
+    }
+  };
+
+  const handleConfirmContactOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (confirmingOtp) return;
+    setContactError(null);
+    setContactSuccess(null);
+
+    const cleanedOtp = otpInput.replace(/\D/g, '').slice(0, 6);
+    if (cleanedOtp.length !== 6) {
+      setContactError('Masukkan 6 digit angka kode verifikasi.');
+      return;
+    }
+
+    setConfirmingOtp(true);
+    try {
+      const res = await apiFetch<{
+        updated: boolean;
+        email: string;
+        phone: string;
+      }>('/api/internal/owner/settings/contact-verification', {
+        method: 'PUT',
+        body: JSON.stringify({ otpCode: cleanedOtp }),
+      });
+      setEmail(res.email || '');
+      setPhone(res.phone || '');
+      setNewContactEmail('');
+      setNewContactPhone('');
+      setOtpInput('');
+      setPendingVerify(null);
+      setContactSuccess(
+        'Verifikasi berhasil! Email dan/atau Nomor HP Owner sudah diperbarui.'
+      );
+      await loadAccounts();
+    } catch (err) {
+      setContactError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal memverifikasi kode OTP.'
+      );
+    } finally {
+      setConfirmingOtp(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
@@ -171,11 +289,10 @@ export default function OwnerSettingsPage() {
 
     if (
       !fullName.trim() &&
-      !email.trim() &&
       !newOwnerPin.trim() &&
       !newPassword.trim()
     ) {
-      setErrorMsg('Isi perubahan akun Owner terlebih dahulu.');
+      setErrorMsg('Isi perubahan nama, PIN, atau password Owner terlebih dahulu.');
       return;
     }
 
@@ -185,7 +302,6 @@ export default function OwnerSettingsPage() {
         method: 'POST',
         body: JSON.stringify({
           fullName: fullName.trim() || undefined,
-          email: email.trim() || undefined,
           newOwnerPin: newOwnerPin.trim() || undefined,
           newPassword: newPassword.trim() || undefined,
         }),
@@ -193,8 +309,9 @@ export default function OwnerSettingsPage() {
       setNewOwnerPin('');
       setNewPassword('');
       setSuccessMsg(
-        'Profil, email, PIN, dan/atau password Owner berhasil diperbarui.'
+        'Nama, PIN, dan/atau password Owner berhasil diperbarui.'
       );
+      await loadAccounts();
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
@@ -222,41 +339,46 @@ export default function OwnerSettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4" />
-            Akun Owner (Nama, Email, PIN &amp; Password)
+            Akun Owner (Nama, PIN &amp; Password)
           </CardTitle>
           <CardDescription>
-            Ubah email login, nama Owner, PIN akses, atau password langsung di
-            sini. Perubahan langsung aktif pada login berikutnya.
+            Ubah nama Owner, PIN akses, atau password langsung di sini. Untuk
+            mengganti Email atau Nomor HP, gunakan bagian verifikasi di bawah.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSave} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                  <User className="inline h-3.5 w-3.5 mr-1" />
-                  Nama Owner
-                </label>
-                <Input
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Nama Anda"
-                  disabled={saving}
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                <User className="inline h-3.5 w-3.5 mr-1" />
+                Nama Owner
+              </label>
+              <Input
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Nama Anda"
+                disabled={saving}
+              />
+            </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-3.5 py-3 text-xs">
               <div>
-                <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
-                  <Mail className="inline h-3.5 w-3.5 mr-1" />
-                  Email Login Owner
-                </label>
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="emailanda@gmail.com"
-                  disabled={saving}
-                />
+                <p className="text-[#6B6B68] flex items-center gap-1">
+                  <Mail className="h-3.5 w-3.5" />
+                  Email Terdaftar Saat Ini
+                </p>
+                <p className="font-semibold text-[#111111] mt-0.5 truncate">
+                  {email || '-'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#6B6B68] flex items-center gap-1">
+                  <Phone className="h-3.5 w-3.5" />
+                  Nomor HP Terdaftar Saat Ini
+                </p>
+                <p className="font-semibold text-[#111111] mt-0.5 truncate tabular-nums">
+                  {phone || '-'}
+                </p>
               </div>
             </div>
 
@@ -310,6 +432,204 @@ export default function OwnerSettingsPage() {
               {saving ? 'Menyimpan...' : 'Simpan Pengaturan Owner'}
             </Button>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Mail className="h-4 w-4" />
+            Ganti Email &amp; Nomor HP Owner (Dengan Verifikasi)
+          </CardTitle>
+          <CardDescription>
+            Perubahan Email login dan/atau Nomor HP Owner dilindungi verifikasi
+            2 tahap (Password Owner + kode OTP 6 digit via Email atau Nomor HP).
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {!pendingVerify ? (
+            <form onSubmit={handleRequestContactOtp} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                    <Mail className="inline h-3.5 w-3.5 mr-1" />
+                    Email Baru (opsional jika hanya ganti HP)
+                  </label>
+                  <Input
+                    type="email"
+                    value={newContactEmail}
+                    onChange={(e) => setNewContactEmail(e.target.value)}
+                    placeholder={email || 'emailbaru@gmail.com'}
+                    disabled={requestingOtp}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                    <Phone className="inline h-3.5 w-3.5 mr-1" />
+                    Nomor HP Baru (opsional jika hanya ganti Email)
+                  </label>
+                  <Input
+                    type="tel"
+                    inputMode="tel"
+                    value={newContactPhone}
+                    onChange={(e) => setNewContactPhone(e.target.value)}
+                    placeholder={phone || '0812xxxxxxxx'}
+                    className="tabular-nums"
+                    disabled={requestingOtp}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                  Metode Verifikasi
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={requestingOtp}
+                    onClick={() => setVerifyChannel('email')}
+                    className={`flex items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-medium transition-colors ${
+                      verifyChannel === 'email'
+                        ? 'border-[#111111] bg-[#111111] text-white'
+                        : 'border-[#EAEAE8] bg-[#FAFAF9] text-[#6B6B68] hover:text-[#111111]'
+                    }`}
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    Verifikasi via Email
+                  </button>
+                  <button
+                    type="button"
+                    disabled={requestingOtp}
+                    onClick={() => setVerifyChannel('phone')}
+                    className={`flex items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-medium transition-colors ${
+                      verifyChannel === 'phone'
+                        ? 'border-[#111111] bg-[#111111] text-white'
+                        : 'border-[#EAEAE8] bg-[#FAFAF9] text-[#6B6B68] hover:text-[#111111]'
+                    }`}
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    Verifikasi via Nomor HP
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                  <Lock className="inline h-3.5 w-3.5 mr-1" />
+                  Password Owner Saat Ini *
+                </label>
+                <Input
+                  type="password"
+                  value={currentPasswordForVerify}
+                  onChange={(e) => setCurrentPasswordForVerify(e.target.value)}
+                  placeholder="Masukkan password login Owner saat ini"
+                  required
+                  disabled={requestingOtp}
+                />
+              </div>
+
+              {contactError && (
+                <div className="flex items-start gap-2 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{contactError}</span>
+                </div>
+              )}
+
+              {contactSuccess && (
+                <div className="flex items-start gap-2 rounded-2xl border border-[#DCFCE7] bg-[#ECFDF3] px-3.5 py-2.5 text-xs text-[#166534]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{contactSuccess}</span>
+                </div>
+              )}
+
+              <Button type="submit" disabled={requestingOtp}>
+                <Send className="h-4 w-4" />
+                {requestingOtp
+                  ? 'Mengirim Kode...'
+                  : 'Kirim Kode Verifikasi'}
+              </Button>
+            </form>
+          ) : (
+            <form onSubmit={handleConfirmContactOtp} className="space-y-4">
+              <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-4 space-y-2 text-xs">
+                <p className="font-semibold text-[#111111]">
+                  Tahap 2 — Masukkan Kode Verifikasi (Berlaku 10 Menit)
+                </p>
+                {pendingVerify.deliveryMode === 'email_sent' ? (
+                  <p className="text-[#6B6B68]">
+                    Kode verifikasi 6 digit telah dikirim ke{' '}
+                    <strong>{pendingVerify.targetMasked}</strong>. Periksa
+                    kotak masuk atau folder spam email Anda.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    <p className="text-[#6B6B68]">
+                      Verifikasi tujuan ({pendingVerify.channel === 'email' ? 'Email' : 'Nomor HP'}):{' '}
+                      <strong>{pendingVerify.targetMasked}</strong>. Karena
+                      aplikasi berjalan mandiri tanpa gateway SMS/Email
+                      eksternal, gunakan kode OTP sekali pakai berikut:
+                    </p>
+                    {pendingVerify.verificationCode && (
+                      <div className="inline-flex items-center gap-2 rounded-xl border border-[#111111]/15 bg-white px-3.5 py-2">
+                        <span className="text-[11px] text-[#6B6B68]">
+                          Kode Verifikasi:
+                        </span>
+                        <span className="text-base font-bold tracking-[0.25em] text-[#111111] tabular-nums">
+                          {pendingVerify.verificationCode}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#6B6B68] mb-1.5">
+                  Kode Verifikasi 6 Digit *
+                </label>
+                <Input
+                  inputMode="numeric"
+                  value={otpInput}
+                  onChange={(e) =>
+                    setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))
+                  }
+                  placeholder="Contoh: 123456"
+                  className="text-base font-bold tracking-[0.2em] tabular-nums"
+                  required
+                  disabled={confirmingOtp}
+                />
+              </div>
+
+              {contactError && (
+                <div className="flex items-start gap-2 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{contactError}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" disabled={confirmingOtp}>
+                  <CheckCircle2 className="h-4 w-4" />
+                  {confirmingOtp
+                    ? 'Memverifikasi...'
+                    : 'Verifikasi & Simpan Perubahan'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={confirmingOtp}
+                  onClick={() => {
+                    setPendingVerify(null);
+                    setOtpInput('');
+                    setContactError(null);
+                  }}
+                >
+                  Batal / Ulangi
+                </Button>
+              </div>
+            </form>
+          )}
         </CardContent>
       </Card>
 

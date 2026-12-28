@@ -19,6 +19,10 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import {
+  LiveOpenSessionCount,
+  LiveOpenSessionsCard,
+} from '@/components/owner/LiveOpenSessionsCard';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,7 +50,11 @@ export default async function OwnerDashboardPage() {
     },
     {
       label: 'Sesi Kasir Berjalan',
-      value: overview.counts.openCashierSessions,
+      value: (
+        <LiveOpenSessionCount
+          initialCount={overview.counts.openCashierSessions}
+        />
+      ),
       sub: `${overview.counts.activeEmployees} PIC di ${overview.counts.branches} cabang`,
       icon: Store,
     },
@@ -110,73 +118,7 @@ export default async function OwnerDashboardPage() {
 
       {/* Open Cashier Sessions + Branch GPS Status */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>Sesi Kasir Sedang Berjalan</CardTitle>
-            <CardDescription>
-              Memantau cabang, metode autentikasi (Owner Mode Kasir vs PIN
-              Karyawan), dan PIC penanggung jawab secara real-time.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {overview.openSessions.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#EAEAE8] bg-[#FAFAF9] p-6 text-center text-sm text-[#6B6B68]">
-                Belum ada sesi kasir yang sedang dibuka saat ini.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[#EAEAE8] text-xs text-[#6B6B68]">
-                      <th className="pb-2.5 font-medium">No. Sesi</th>
-                      <th className="pb-2.5 font-medium">Cabang</th>
-                      <th className="pb-2.5 font-medium">PIC Aktif</th>
-                      <th className="pb-2.5 font-medium">Metode Masuk</th>
-                      <th className="pb-2.5 font-medium text-right">Kas Awal</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EAEAE8]">
-                    {overview.openSessions.map((sess) => (
-                      <tr key={sess.id}>
-                        <td className="py-3 pr-3 font-medium text-[#111111] tabular-nums">
-                          {sess.sessionNumber}
-                          <div className="text-[11px] font-normal text-[#6B6B68]">
-                            {formatWibDateTime(sess.startedAt)}
-                          </div>
-                        </td>
-                        <td className="py-3 pr-3 text-[#111111]">
-                          {sess.branchName}
-                        </td>
-                        <td className="py-3 pr-3 font-medium text-[#111111]">
-                          {sess.picName}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <Badge
-                            variant={
-                              sess.authMethod === 'owner_pin' ||
-                              sess.authMethod === 'owner_direct'
-                                ? 'default'
-                                : 'secondary'
-                            }
-                          >
-                            {sess.authMethod === 'owner_direct'
-                              ? 'Owner Langsung'
-                              : sess.authMethod === 'owner_pin'
-                                ? 'PIN Owner (Mode Kasir)'
-                                : 'PIN Karyawan'}
-                          </Badge>
-                        </td>
-                        <td className="py-3 text-right font-medium tabular-nums text-[#111111]">
-                          {formatRupiah(sess.openingCashIdr)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <LiveOpenSessionsCard initialSessions={overview.openSessions} />
 
         <Card>
           <CardHeader>
