@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { randomInt } from 'crypto';
+import { and, asc, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import {
   accessPins,
   appSettings,
@@ -14,7 +15,7 @@ import {
   userBranchAssignments,
   users,
 } from '@drizzle/schema';
-import { hashSecret } from '@/lib/auth/crypto';
+import { hashSecret, verifySecret } from '@/lib/auth/crypto';
 import { getDb } from '@/lib/db';
 import { ensureDatabaseBootstrapped } from '@/lib/db/bootstrap';
 import {
@@ -890,7 +891,18 @@ export async function getOwnerSecurityProfile(ownerUserId: string) {
     .where(eq(users.id, ownerUserId))
     .limit(1);
   if (!owner) throw new NotFoundError('Akun Owner tidak ditemukan.');
-  return owner;
+
+  const [emp] = await db
+    .select({ phone: employeeProfiles.phone })
+    .from(employeeProfiles)
+    .where(eq(employeeProfiles.userId, ownerUserId))
+    .orderBy(asc(employeeProfiles.createdAt))
+    .limit(1);
+
+  return {
+    ...owner,
+    phone: emp?.phone ?? '',
+  };
 }
 
 async function purgeLegacyOwnerUser(
@@ -1313,6 +1325,371 @@ export async function updateOwnerSecurity(input: {
   });
 
   return { updated: true };
+}
+
+interface PendingOwnerContactVerification {
+  otpHash: string;
+  newEmail: string | null;
+  newPhone: string | null;
+  channel: 'email' | 'phone';
+  targetMasked: string;
+  expiresAt: string;
+  attempts: number;
+}
+
+const OWNER_CONTACT_OTP_TTL_MS = 10 * 60 * 1000; // 10 menit
+
+function ownerContactVerifyKey(ownerUserId: string) {
+  return `owner_contact_verify:${ownerUserId}`;
+}
+
+function maskEmailAddress(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return email;
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}***@${domain}`;
+}
+
+function maskPhoneNumber(phone: string): string {
+  const digits = phone.trim();
+  if (digits.length <= 6) return digits;
+  return `${digits.slice(0, 4)}****${digits.slice(-3)}`;
+}
+
+async function trySendVerificationEmail(params: {
+  to: string;
+  ownerName: string;
+  otpCode: string;
+}): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) return false;
+  const from =
+    process.env.EMAIL_FROM?.trim() ||
+    'Kandang Ayam Babeh <onboarding@resend.dev>';
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: [params.to],
+        subject: 'Kode Verifikasi Perubahan Email / Nomor HP Owner',
+        text: `Halo ${params.ownerName},\n\nKode verifikasi 6 digit Anda untuk perubahan Email / Nomor HP Owner adalah: ${params.otpCode}\n\nKode berlaku selama 10 menit. Abaikan jika bukan Anda yang meminta perubahan ini.`,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function requestOwnerContactChangeVerification(input: {
+  ownerUserId: string;
+  currentPassword: string;
+  newEmail?: string;
+  newPhone?: string;
+  channel: 'email' | 'phone';
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const [owner] = await db
+    .select()
+    .from(users)
+    .where(eq(users.id, input.ownerUserId))
+    .limit(1);
+  if (!owner) throw new NotFoundError('Akun Owner tidak ditemukan.');
+
+  const passwordValid = await verifySecret(
+    input.currentPassword,
+    owner.passwordHash
+  );
+  if (!passwordValid) {
+    throw new ValidationError('Password Owner saat ini tidak sesuai.');
+  }
+
+  const [emp] = await db
+    .select({ id: employeeProfiles.id, phone: employeeProfiles.phone })
+    .from(employeeProfiles)
+    .where(eq(employeeProfiles.userId, owner.id))
+    .orderBy(asc(employeeProfiles.createdAt))
+    .limit(1);
+
+  const currentEmail = (owner.email ?? '').trim().toLowerCase();
+  const currentPhone = (emp?.phone ?? '').trim();
+
+  const rawNewEmail = (input.newEmail ?? '').trim().toLowerCase();
+  const rawNewPhone = (input.newPhone ?? '').trim();
+
+  const emailChanged = Boolean(rawNewEmail) && rawNewEmail !== currentEmail;
+  const phoneChanged = Boolean(rawNewPhone) && rawNewPhone !== currentPhone;
+
+  if (!emailChanged && !phoneChanged) {
+    throw new ValidationError(
+      'Masukkan Email baru dan/atau Nomor HP baru yang berbeda dari data saat ini.'
+    );
+  }
+
+  if (emailChanged) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawNewEmail)) {
+      throw new ValidationError('Format email baru tidak valid.');
+    }
+    const [taken] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.email, rawNewEmail), ne(users.id, owner.id)))
+      .limit(1);
+    if (taken) {
+      throw new ConflictError(
+        'EMAIL_EXISTS',
+        `Email "${rawNewEmail}" sudah digunakan akun lain.`
+      );
+    }
+  }
+
+  if (phoneChanged) {
+    const digitsOnly = rawNewPhone.replace(/\D/g, '');
+    if (digitsOnly.length < 8 || rawNewPhone.length > 30) {
+      throw new ValidationError(
+        'Nomor HP baru minimal 8 digit angka dan maksimal 30 karakter.'
+      );
+    }
+  }
+
+  const verificationTargetEmail = emailChanged ? rawNewEmail : currentEmail;
+  const verificationTargetPhone = phoneChanged ? rawNewPhone : currentPhone;
+
+  if (input.channel === 'email' && !verificationTargetEmail) {
+    throw new ValidationError(
+      'Alamat email tujuan verifikasi tidak tersedia. Isi Email baru terlebih dahulu.'
+    );
+  }
+  if (input.channel === 'phone' && !verificationTargetPhone) {
+    throw new ValidationError(
+      'Nomor HP tujuan verifikasi tidak tersedia. Isi Nomor HP baru terlebih dahulu.'
+    );
+  }
+
+  const otpCode = String(randomInt(100000, 1000000));
+  const otpHash = await hashSecret(otpCode);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + OWNER_CONTACT_OTP_TTL_MS);
+  const targetMasked =
+    input.channel === 'email'
+      ? maskEmailAddress(verificationTargetEmail)
+      : maskPhoneNumber(verificationTargetPhone);
+
+  const payload: PendingOwnerContactVerification = {
+    otpHash,
+    newEmail: emailChanged ? rawNewEmail : null,
+    newPhone: phoneChanged ? rawNewPhone : null,
+    channel: input.channel,
+    targetMasked,
+    expiresAt: expiresAt.toISOString(),
+    attempts: 0,
+  };
+
+  const settingKey = ownerContactVerifyKey(owner.id);
+  await db
+    .insert(appSettings)
+    .values({
+      key: settingKey,
+      valueJson: payload,
+      updatedBy: owner.id,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: appSettings.key,
+      set: {
+        valueJson: payload,
+        updatedBy: owner.id,
+        updatedAt: now,
+      },
+    });
+
+  let deliveryMode: 'email_sent' | 'standalone' = 'standalone';
+  if (input.channel === 'email') {
+    const sent = await trySendVerificationEmail({
+      to: verificationTargetEmail,
+      ownerName: owner.fullName,
+      otpCode,
+    });
+    if (sent) {
+      deliveryMode = 'email_sent';
+    }
+  }
+
+  await logAudit({
+    actorUserId: owner.id,
+    action: 'OWNER_CONTACT_VERIFICATION_REQUESTED',
+    entityType: 'user',
+    entityId: owner.id,
+    afterJson: {
+      channel: input.channel,
+      targetMasked,
+      deliveryMode,
+      changingEmail: emailChanged,
+      changingPhone: phoneChanged,
+    },
+    ipAddress: input.ipAddress,
+  });
+
+  return {
+    channel: input.channel,
+    targetMasked,
+    expiresAt: expiresAt.toISOString(),
+    deliveryMode,
+    ...(deliveryMode === 'standalone' ? { verificationCode: otpCode } : {}),
+  };
+}
+
+export async function confirmOwnerContactChange(input: {
+  ownerUserId: string;
+  otpCode: string;
+  ipAddress: string;
+}) {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+  const settingKey = ownerContactVerifyKey(input.ownerUserId);
+
+  const [row] = await db
+    .select({ valueJson: appSettings.valueJson })
+    .from(appSettings)
+    .where(eq(appSettings.key, settingKey))
+    .limit(1);
+
+  const pending = row?.valueJson as PendingOwnerContactVerification | undefined;
+  if (!pending || !pending.otpHash) {
+    throw new ValidationError(
+      'Belum ada permintaan verifikasi aktif. Kirim kode verifikasi terlebih dahulu.'
+    );
+  }
+
+  const now = new Date();
+  if (new Date(pending.expiresAt).getTime() < now.getTime()) {
+    await db.delete(appSettings).where(eq(appSettings.key, settingKey));
+    throw new ValidationError(
+      'Kode verifikasi sudah kedaluwarsa. Silakan kirim ulang kode baru.'
+    );
+  }
+
+  if ((pending.attempts ?? 0) >= 5) {
+    await db.delete(appSettings).where(eq(appSettings.key, settingKey));
+    throw new ValidationError(
+      'Terlalu banyak percobaan kode salah. Silakan minta kode verifikasi baru.'
+    );
+  }
+
+  const codeValid = await verifySecret(input.otpCode.trim(), pending.otpHash);
+  if (!codeValid) {
+    const nextPayload: PendingOwnerContactVerification = {
+      ...pending,
+      attempts: (pending.attempts ?? 0) + 1,
+    };
+    await db
+      .update(appSettings)
+      .set({ valueJson: nextPayload, updatedAt: now })
+      .where(eq(appSettings.key, settingKey));
+    throw new ValidationError('Kode verifikasi 6 digit tidak sesuai.');
+  }
+
+  const result = await db.transaction(async (tx) => {
+    const [owner] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.id, input.ownerUserId))
+      .limit(1);
+    if (!owner) throw new NotFoundError('Akun Owner tidak ditemukan.');
+
+    const [emp] = await tx
+      .select()
+      .from(employeeProfiles)
+      .where(eq(employeeProfiles.userId, owner.id))
+      .orderBy(asc(employeeProfiles.createdAt))
+      .limit(1);
+
+    const prevEmail = owner.email ?? '';
+    const prevPhone = emp?.phone ?? '';
+    let finalEmail = prevEmail;
+    let finalPhone = prevPhone;
+
+    if (pending.newEmail && pending.newEmail !== prevEmail) {
+      const [taken] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.email, pending.newEmail), ne(users.id, owner.id)))
+        .limit(1);
+      if (taken) {
+        throw new ConflictError(
+          'EMAIL_EXISTS',
+          `Email "${pending.newEmail}" sudah digunakan akun lain.`
+        );
+      }
+      await tx
+        .update(users)
+        .set({ email: pending.newEmail, updatedAt: now })
+        .where(eq(users.id, owner.id));
+      finalEmail = pending.newEmail;
+    }
+
+    if (pending.newPhone && pending.newPhone !== prevPhone) {
+      if (emp) {
+        await tx
+          .update(employeeProfiles)
+          .set({ phone: pending.newPhone, updatedAt: now })
+          .where(eq(employeeProfiles.userId, owner.id));
+      } else {
+        const [firstBranch] = await tx
+          .select({ id: branches.id })
+          .from(branches)
+          .where(eq(branches.isActive, true))
+          .orderBy(asc(branches.createdAt))
+          .limit(1);
+        if (firstBranch) {
+          await tx.insert(employeeProfiles).values({
+            userId: owner.id,
+            branchId: firstBranch.id,
+            displayName: `${owner.fullName} (Owner)`,
+            phone: pending.newPhone,
+            notes: 'Akun Owner',
+            isActive: true,
+          });
+        }
+      }
+      finalPhone = pending.newPhone;
+    }
+
+    await tx.delete(appSettings).where(eq(appSettings.key, settingKey));
+
+    await logAudit(
+      {
+        actorUserId: owner.id,
+        action: 'OWNER_CONTACT_VERIFIED_UPDATED',
+        entityType: 'user',
+        entityId: owner.id,
+        beforeJson: { email: prevEmail, phone: prevPhone },
+        afterJson: {
+          email: finalEmail,
+          phone: finalPhone,
+          verifiedVia: pending.channel,
+        },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+
+    return { email: finalEmail, phone: finalPhone };
+  });
+
+  return {
+    updated: true,
+    email: result.email,
+    phone: result.phone,
+  };
 }
 
 // ============================================================================

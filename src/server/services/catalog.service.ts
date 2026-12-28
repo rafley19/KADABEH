@@ -1246,7 +1246,17 @@ export async function updateProductSalePrice(input: {
   return inserted;
 }
 
-export async function listPriceHistoryForOwner(limit = 40) {
+export interface PriceHistoryFilters {
+  limit?: number;
+  year?: number | null;
+  month?: number | null;
+  productId?: string | null;
+  sort?: 'newest' | 'highest' | 'lowest';
+}
+
+export async function listPriceHistoryForOwner(
+  filters: PriceHistoryFilters = {}
+) {
   await ensureDatabaseBootstrapped();
   const db = getDb();
 
@@ -1266,11 +1276,68 @@ export async function listPriceHistoryForOwner(limit = 40) {
     .innerJoin(products, eq(productPrices.productId, products.id))
     .innerJoin(productUnits, eq(productPrices.unitId, productUnits.id))
     .orderBy(desc(productPrices.effectiveFrom))
-    .limit(limit);
+    .limit(1000);
 
-  return rows.map((r) => ({
-    ...r,
-    effectiveFrom: r.effectiveFrom.toISOString(),
-    effectiveUntil: r.effectiveUntil ? r.effectiveUntil.toISOString() : null,
+  const wibYearMonthFmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+  });
+
+  const yearSet = new Set<number>();
+  const annotated = rows.map((r) => {
+    const ym = wibYearMonthFmt.format(r.effectiveFrom); // "YYYY-MM"
+    const wibYear = Number(ym.slice(0, 4));
+    const wibMonth = Number(ym.slice(5, 7));
+    if (Number.isFinite(wibYear)) yearSet.add(wibYear);
+    return { row: r, wibYear, wibMonth };
+  });
+
+  const availableYears = Array.from(yearSet).sort((a, b) => b - a);
+
+  let filtered = annotated;
+  if (filters.productId) {
+    filtered = filtered.filter((x) => x.row.productId === filters.productId);
+  }
+  if (typeof filters.year === 'number' && Number.isFinite(filters.year)) {
+    filtered = filtered.filter((x) => x.wibYear === filters.year);
+  }
+  if (typeof filters.month === 'number' && Number.isFinite(filters.month)) {
+    filtered = filtered.filter((x) => x.wibMonth === filters.month);
+  }
+
+  const sortMode = filters.sort ?? 'newest';
+  if (sortMode === 'highest') {
+    filtered.sort((a, b) => {
+      const diff = Number(b.row.salePriceIdr) - Number(a.row.salePriceIdr);
+      if (diff !== 0) return diff;
+      return b.row.effectiveFrom.getTime() - a.row.effectiveFrom.getTime();
+    });
+  } else if (sortMode === 'lowest') {
+    filtered.sort((a, b) => {
+      const diff = Number(a.row.salePriceIdr) - Number(b.row.salePriceIdr);
+      if (diff !== 0) return diff;
+      return b.row.effectiveFrom.getTime() - a.row.effectiveFrom.getTime();
+    });
+  } else {
+    filtered.sort(
+      (a, b) => b.row.effectiveFrom.getTime() - a.row.effectiveFrom.getTime()
+    );
+  }
+
+  const maxItems = filters.limit ?? 200;
+  const totalFiltered = filtered.length;
+  const items = filtered.slice(0, maxItems).map(({ row }) => ({
+    ...row,
+    effectiveFrom: row.effectiveFrom.toISOString(),
+    effectiveUntil: row.effectiveUntil
+      ? row.effectiveUntil.toISOString()
+      : null,
   }));
+
+  return {
+    items,
+    availableYears,
+    totalFiltered,
+  };
 }

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, or } from 'drizzle-orm';
 import {
   accessPins,
   authSessions,
@@ -500,9 +500,13 @@ export async function verifyEmployeeBranchLocation(input: {
   };
 }
 
-export async function listActivePicsForBranch(branchId: string) {
+export async function listActivePicsForBranch(
+  branchId: string,
+  options?: { includeOwners?: boolean }
+) {
   await ensureDatabaseBootstrapped();
   const db = getDb();
+  const includeOwners = options?.includeOwners === true;
   const rows = await db
     .select({
       id: employeeProfiles.id,
@@ -515,7 +519,12 @@ export async function listActivePicsForBranch(branchId: string) {
     .innerJoin(users, eq(employeeProfiles.userId, users.id))
     .where(
       and(
-        or(eq(employeeProfiles.branchId, branchId), eq(users.role, 'owner')),
+        includeOwners
+          ? or(eq(employeeProfiles.branchId, branchId), eq(users.role, 'owner'))
+          : and(
+              eq(employeeProfiles.branchId, branchId),
+              ne(users.role, 'owner')
+            ),
         eq(employeeProfiles.isActive, true),
         isNull(employeeProfiles.archivedAt),
         eq(users.isActive, true)
@@ -573,7 +582,7 @@ export async function startCashierSession(input: {
     throw new NotFoundError('Cabang tidak ditemukan atau sedang nonaktif.');
   }
 
-  // Validate active PIC strictly belongs to that branch
+  // Validate active PIC strictly matches login mode (Employee PIN excludes Owner PIC)
   const [pic] = await db
     .select({
       id: employeeProfiles.id,
@@ -587,7 +596,12 @@ export async function startCashierSession(input: {
     .where(
       and(
         eq(employeeProfiles.id, input.picEmployeeId),
-        or(eq(employeeProfiles.branchId, branch.id), eq(users.role, 'owner')),
+        isOwnerMode
+          ? or(eq(employeeProfiles.branchId, branch.id), eq(users.role, 'owner'))
+          : and(
+              eq(employeeProfiles.branchId, branch.id),
+              ne(users.role, 'owner')
+            ),
         eq(employeeProfiles.isActive, true),
         isNull(employeeProfiles.archivedAt),
         eq(users.isActive, true)
@@ -623,9 +637,11 @@ export async function startCashierSession(input: {
       .set({ revokedAt: now })
       .where(eq(authSessions.id, input.challengeSessionId));
 
-    // Enforce single-device session: revoke previous active cashier sessions for the same PIN / account
+    // Enforce single-device session: revoke previous active cashier sessions and close their cashier_sessions
+    const supersededCashierIds = new Set<string>();
+
     if (isEmployeeMode) {
-      await tx
+      const prevEmpAuth = await tx
         .update(authSessions)
         .set({ revokedAt: now })
         .where(
@@ -634,9 +650,13 @@ export async function startCashierSession(input: {
             eq(authSessions.branchId, branch.id),
             isNull(authSessions.revokedAt)
           )
-        );
+        )
+        .returning({ cashierSessionId: authSessions.cashierSessionId });
+      for (const row of prevEmpAuth) {
+        if (row.cashierSessionId) supersededCashierIds.add(row.cashierSessionId);
+      }
     } else if (isOwnerMode && input.authenticatorUserId) {
-      await tx
+      const prevOwnerAuth = await tx
         .update(authSessions)
         .set({ revokedAt: now })
         .where(
@@ -645,7 +665,11 @@ export async function startCashierSession(input: {
             eq(authSessions.authenticatorUserId, input.authenticatorUserId),
             isNull(authSessions.revokedAt)
           )
-        );
+        )
+        .returning({ cashierSessionId: authSessions.cashierSessionId });
+      for (const row of prevOwnerAuth) {
+        if (row.cashierSessionId) supersededCashierIds.add(row.cashierSessionId);
+      }
     }
 
     // Also revoke any active cashier auth session where the exact same PIC is currently logged in
@@ -659,6 +683,9 @@ export async function startCashierSession(input: {
         )
       );
     if (samePicOpenSessions.length > 0) {
+      for (const s of samePicOpenSessions) {
+        supersededCashierIds.add(s.id);
+      }
       await tx
         .update(authSessions)
         .set({ revokedAt: now })
@@ -669,6 +696,28 @@ export async function startCashierSession(input: {
               samePicOpenSessions.map((s) => s.id)
             ),
             isNull(authSessions.revokedAt)
+          )
+        );
+    }
+
+    if (supersededCashierIds.size > 0) {
+      const idsToClose = Array.from(supersededCashierIds);
+      await tx
+        .update(cashierSessionMembers)
+        .set({ endedAt: now })
+        .where(
+          and(
+            inArray(cashierSessionMembers.cashierSessionId, idsToClose),
+            isNull(cashierSessionMembers.endedAt)
+          )
+        );
+      await tx
+        .update(cashierSessions)
+        .set({ status: 'closed', endedAt: now, updatedAt: now })
+        .where(
+          and(
+            inArray(cashierSessions.id, idsToClose),
+            eq(cashierSessions.status, 'open')
           )
         );
     }
@@ -749,6 +798,9 @@ export async function switchCashierPic(
   }
 
   const db = getDb();
+  const isOwnerSession =
+    session.sessionKind === 'owner_cashier' ||
+    session.sessionKind === 'owner_full';
   const [newPic] = await db
     .select({
       id: employeeProfiles.id,
@@ -760,7 +812,15 @@ export async function switchCashierPic(
     .where(
       and(
         eq(employeeProfiles.id, newPicEmployeeId),
-        eq(employeeProfiles.branchId, session.branchId),
+        isOwnerSession
+          ? or(
+              eq(employeeProfiles.branchId, session.branchId),
+              eq(users.role, 'owner')
+            )
+          : and(
+              eq(employeeProfiles.branchId, session.branchId),
+              ne(users.role, 'owner')
+            ),
         eq(employeeProfiles.isActive, true),
         isNull(employeeProfiles.archivedAt),
         eq(users.isActive, true)
@@ -902,18 +962,190 @@ export async function logoutAuthSession(
 ): Promise<void> {
   if (!session) return;
   const db = getDb();
-  await db
-    .update(authSessions)
-    .set({ revokedAt: new Date() })
-    .where(eq(authSessions.id, session.authSessionId));
+  const now = new Date();
 
-  await logAudit({
-    branchId: session.branchId,
-    actorUserId: session.authenticatorUserId,
-    picEmployeeId: session.picEmployeeId,
-    action: 'USER_LOGOUT',
-    entityType: 'auth_session',
-    entityId: session.authSessionId,
-    ipAddress,
+  await db.transaction(async (tx) => {
+    await tx
+      .update(authSessions)
+      .set({ revokedAt: now })
+      .where(eq(authSessions.id, session.authSessionId));
+
+    if (session.cashierSessionId) {
+      await tx
+        .update(cashierSessionMembers)
+        .set({ endedAt: now })
+        .where(
+          and(
+            eq(cashierSessionMembers.cashierSessionId, session.cashierSessionId),
+            isNull(cashierSessionMembers.endedAt)
+          )
+        );
+      await tx
+        .update(cashierSessions)
+        .set({ status: 'closed', endedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(cashierSessions.id, session.cashierSessionId),
+            eq(cashierSessions.status, 'open')
+          )
+        );
+    }
+
+    if (
+      session.sessionKind === 'owner_full' &&
+      session.authenticatorUserId
+    ) {
+      const remainingOwnerFull = await tx
+        .select({ id: authSessions.id })
+        .from(authSessions)
+        .where(
+          and(
+            eq(authSessions.sessionKind, 'owner_full'),
+            eq(authSessions.authenticatorUserId, session.authenticatorUserId),
+            isNull(authSessions.revokedAt),
+            gt(authSessions.expiresAt, now)
+          )
+        )
+        .limit(1);
+
+      if (remainingOwnerFull.length === 0) {
+        const directOpen = await tx
+          .select({ id: cashierSessions.id })
+          .from(cashierSessions)
+          .where(
+            and(
+              eq(cashierSessions.authMethod, 'owner_direct'),
+              eq(
+                cashierSessions.authenticatorUserId,
+                session.authenticatorUserId
+              ),
+              eq(cashierSessions.status, 'open')
+            )
+          );
+        if (directOpen.length > 0) {
+          const directIds = directOpen.map((s) => s.id);
+          await tx
+            .update(cashierSessionMembers)
+            .set({ endedAt: now })
+            .where(
+              and(
+                inArray(cashierSessionMembers.cashierSessionId, directIds),
+                isNull(cashierSessionMembers.endedAt)
+              )
+            );
+          await tx
+            .update(cashierSessions)
+            .set({ status: 'closed', endedAt: now, updatedAt: now })
+            .where(inArray(cashierSessions.id, directIds));
+        }
+      }
+    }
+
+    await logAudit(
+      {
+        branchId: session.branchId,
+        actorUserId: session.authenticatorUserId,
+        picEmployeeId: session.picEmployeeId,
+        action: 'USER_LOGOUT',
+        entityType: 'auth_session',
+        entityId: session.authSessionId,
+        ipAddress,
+      },
+      tx
+    );
   });
+}
+
+/**
+ * Automatically closes any 'open' cashier_sessions whose backing auth_session
+ * has been revoked/expired, or owner_direct sessions from prior WIB days /
+ * logged-out Owner sessions, so only genuinely active cashiers appear.
+ */
+export async function syncAndCloseStaleCashierSessions(): Promise<number> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+  const now = new Date();
+
+  const openRows = await db
+    .select({
+      id: cashierSessions.id,
+      authMethod: cashierSessions.authMethod,
+      authenticatorUserId: cashierSessions.authenticatorUserId,
+      startedAt: cashierSessions.startedAt,
+    })
+    .from(cashierSessions)
+    .where(eq(cashierSessions.status, 'open'));
+
+  if (openRows.length === 0) return 0;
+
+  const activeAuthRows = await db
+    .select({
+      sessionKind: authSessions.sessionKind,
+      authenticatorUserId: authSessions.authenticatorUserId,
+      cashierSessionId: authSessions.cashierSessionId,
+    })
+    .from(authSessions)
+    .where(
+      and(
+        isNull(authSessions.revokedAt),
+        gt(authSessions.expiresAt, now)
+      )
+    );
+
+  const activeCashierIds = new Set<string>();
+  const activeOwnerFullUserIds = new Set<string>();
+  for (const a of activeAuthRows) {
+    if (a.cashierSessionId) activeCashierIds.add(a.cashierSessionId);
+    if (a.sessionKind === 'owner_full' && a.authenticatorUserId) {
+      activeOwnerFullUserIds.add(a.authenticatorUserId);
+    }
+  }
+
+  const todayWibStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  const startOfTodayWib = new Date(`${todayWibStr}T00:00:00+07:00`);
+
+  const staleIds: string[] = [];
+  for (const cs of openRows) {
+    if (cs.authMethod === 'owner_direct') {
+      const isBeforeToday = cs.startedAt < startOfTodayWib;
+      const ownerStillActive =
+        Boolean(cs.authenticatorUserId) &&
+        activeOwnerFullUserIds.has(cs.authenticatorUserId!);
+      if (isBeforeToday || !ownerStillActive) {
+        staleIds.push(cs.id);
+      }
+    } else if (!activeCashierIds.has(cs.id)) {
+      staleIds.push(cs.id);
+    }
+  }
+
+  if (staleIds.length === 0) return 0;
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(cashierSessionMembers)
+      .set({ endedAt: now })
+      .where(
+        and(
+          inArray(cashierSessionMembers.cashierSessionId, staleIds),
+          isNull(cashierSessionMembers.endedAt)
+        )
+      );
+    await tx
+      .update(cashierSessions)
+      .set({ status: 'closed', endedAt: now, updatedAt: now })
+      .where(
+        and(
+          inArray(cashierSessions.id, staleIds),
+          eq(cashierSessions.status, 'open')
+        )
+      );
+  });
+
+  return staleIds.length;
 }

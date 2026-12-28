@@ -11,6 +11,7 @@ import {
 } from '@drizzle/schema';
 import { getDb } from '@/lib/db';
 import { ensureDatabaseBootstrapped } from '@/lib/db/bootstrap';
+import { syncAndCloseStaleCashierSessions } from './auth.service';
 
 export interface OwnerOverviewData {
   counts: {
@@ -62,6 +63,7 @@ export interface OwnerOverviewData {
 
 export async function getOwnerOverviewData(): Promise<OwnerOverviewData> {
   await ensureDatabaseBootstrapped();
+  await syncAndCloseStaleCashierSessions();
   const db = getDb();
 
   const todayStr = new Intl.DateTimeFormat('en-CA', {
@@ -137,7 +139,7 @@ export async function getOwnerOverviewData(): Promise<OwnerOverviewData> {
       )
       .where(eq(cashierSessions.status, 'open'))
       .orderBy(desc(cashierSessions.startedAt))
-      .limit(10),
+      .limit(20),
     db
       .select({
         id: locationVerificationLogs.id,
