@@ -6,9 +6,23 @@ import { formatRupiah, formatWibDateTime } from '@/lib/money';
 import type { ReceiptSnapshotData } from '@/server/services/order.service';
 import { Button } from '@/components/ui/button';
 
+function getSampleOrderNumber(): string {
+  try {
+    const yy = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+    })
+      .format(new Date())
+      .slice(-2);
+    return `KAB${yy}0001`;
+  } catch {
+    return 'KAB270001';
+  }
+}
+
 export const DUMMY_RECEIPT_PREVIEW: ReceiptSnapshotData = {
   orderId: 'dummy-preview',
-  orderNumber: '1001',
+  orderNumber: getSampleOrderNumber(),
   orderStatus: 'completed',
   paymentStatus: 'paid',
   createdAt: new Date().toISOString(),
@@ -235,10 +249,12 @@ export function ReceiptPrintModal({
   receipt,
   isReprint = false,
   onClose,
+  onFinish,
 }: {
   receipt: ReceiptSnapshotData;
   isReprint?: boolean;
   onClose: () => void;
+  onFinish?: () => void;
 }) {
   const [paperWidth, setPaperWidth] = React.useState<'58' | '80'>(
     receipt.store.paperWidthMm === '80' ? '80' : '58'
@@ -300,7 +316,7 @@ export function ReceiptPrintModal({
             type="button"
             variant="outline"
             className="flex-1"
-            onClick={onClose}
+            onClick={onFinish ?? onClose}
           >
             Selesai
           </Button>

@@ -5,6 +5,7 @@ import Decimal from 'decimal.js';
 import {
   AlertCircle,
   Banknote,
+  CheckCircle2,
   Landmark,
   Loader2,
   Minus,
@@ -15,6 +16,7 @@ import {
   Search,
   ShoppingBag,
   Trash2,
+  X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import {
@@ -145,6 +147,12 @@ export function PosTerminal({
   const [receiptModal, setReceiptModal] = React.useState<{
     data: ReceiptSnapshotData;
     isReprint: boolean;
+  } | null>(null);
+  const [completedPopup, setCompletedPopup] = React.useState<{
+    orderNumber: string;
+    totalIdr: string;
+    paymentMethod: 'cash' | 'bank_transfer' | 'qris';
+    changeIdr: string;
   } | null>(null);
 
   const loadCatalog = React.useCallback(
@@ -1222,7 +1230,94 @@ export function PosTerminal({
           receipt={receiptModal.data}
           isReprint={receiptModal.isReprint}
           onClose={() => setReceiptModal(null)}
+          onFinish={() => {
+            const finished = receiptModal;
+            setReceiptModal(null);
+            if (!finished.isReprint) {
+              setCompletedPopup({
+                orderNumber: finished.data.orderNumber,
+                totalIdr: finished.data.totalIdr,
+                paymentMethod: finished.data.payment.method,
+                changeIdr: finished.data.payment.changeIdr,
+              });
+            }
+          }}
         />
+      )}
+
+      {completedPopup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#111111]/40 backdrop-blur-[1px]"
+            onClick={() => setCompletedPopup(null)}
+          />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl border border-[#EAEAE8] bg-white p-6 shadow-2xl space-y-5 text-center">
+            <button
+              type="button"
+              onClick={() => setCompletedPopup(null)}
+              aria-label="Tutup notifikasi transaksi berhasil"
+              className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full border border-[#EAEAE8] bg-white text-[#6B6B68] hover:text-[#111111]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#DCFCE7] text-[#166534]">
+              <CheckCircle2 className="h-8 w-8" />
+            </div>
+
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-[#111111]">
+                Transaksi Berhasil!
+              </h2>
+              <p className="text-xs text-[#6B6B68]">
+                Transaksi telah tersimpan dan stok cabang berhasil diperbarui.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-4 space-y-2 text-xs text-left tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="text-[#6B6B68]">No. Transaksi</span>
+                <span className="font-bold text-[#111111]">
+                  #{completedPopup.orderNumber}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#6B6B68]">Metode Pembayaran</span>
+                <span className="font-medium text-[#111111]">
+                  {completedPopup.paymentMethod === 'cash'
+                    ? 'Tunai'
+                    : completedPopup.paymentMethod === 'qris'
+                      ? 'QRIS'
+                      : 'Transfer Bank'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-dashed border-[#EAEAE8] pt-2">
+                <span className="text-[#6B6B68]">Total Pembayaran</span>
+                <span className="text-sm font-bold text-[#111111]">
+                  {formatRupiah(completedPopup.totalIdr)}
+                </span>
+              </div>
+              {completedPopup.paymentMethod === 'cash' &&
+                Number(completedPopup.changeIdr) > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6B6B68]">Kembalian</span>
+                    <span className="font-semibold text-[#166534]">
+                      {formatRupiah(completedPopup.changeIdr)}
+                    </span>
+                  </div>
+                )}
+            </div>
+
+            <Button
+              type="button"
+              size="lg"
+              className="w-full"
+              onClick={() => setCompletedPopup(null)}
+            >
+              OK, Transaksi Baru
+            </Button>
+          </div>
+        </div>
       )}
     </div>
   );
