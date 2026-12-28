@@ -1,1 +1,4 @@
-<!-- Tidak ada revisi aktif. Semua revisi yang disetujui telah diterapkan dan disinkronkan ke prd.md. -->
+# Catatan Revisi (Kosong)
+
+Semua revisi sebelumnya telah diterapkan dan disinkronkan ke `prd.md`.
+Siap menerima instruksi revisi berikutnya.
