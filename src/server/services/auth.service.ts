@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import {
   accessPins,
   authSessions,
@@ -224,7 +224,11 @@ export async function loginOwnerWithCredentials(input: {
   await ensureDatabaseBootstrapped();
   await assertWithinRateLimit(input.ipAddress, 'owner_email');
 
-  if (input.challengeKind !== 'owner_pin_challenge' || !input.challengeOwnerId) {
+  if (
+    (input.challengeKind !== 'owner_pin_challenge' &&
+      input.challengeKind !== 'owner_location_passed') ||
+    !input.challengeOwnerId
+  ) {
     throw new UnauthorizedError(
       'Verifikasi PIN Owner diperlukan sebelum login email dan password.'
     );
@@ -331,6 +335,7 @@ export async function verifyEmployeeBranchLocation(input: {
   challengeSessionId: string;
   challengeKind: string;
   branchId: string | null;
+  requestedBranchId?: string | null;
   pinId: string | null;
   latitude?: number | null;
   longitude?: number | null;
@@ -345,11 +350,18 @@ export async function verifyEmployeeBranchLocation(input: {
   radiusLimitMeters: number;
   message: string;
 }> {
-  if (
-    (input.challengeKind !== 'employee_pin_challenge' &&
-      input.challengeKind !== 'employee_location_passed') ||
-    !input.branchId
-  ) {
+  const isOwnerChallenge =
+    input.challengeKind === 'owner_pin_challenge' ||
+    input.challengeKind === 'owner_location_passed';
+  const isEmployeeChallenge =
+    input.challengeKind === 'employee_pin_challenge' ||
+    input.challengeKind === 'employee_location_passed';
+
+  const targetBranchId = isOwnerChallenge
+    ? input.requestedBranchId || input.branchId
+    : input.branchId;
+
+  if ((!isOwnerChallenge && !isEmployeeChallenge) || !targetBranchId) {
     throw new UnauthorizedError(
       'Sesi verifikasi PIN cabang tidak valid. Silakan masukkan PIN kembali.'
     );
@@ -359,7 +371,7 @@ export async function verifyEmployeeBranchLocation(input: {
   const [branch] = await db
     .select()
     .from(branches)
-    .where(and(eq(branches.id, input.branchId), eq(branches.isActive, true)))
+    .where(and(eq(branches.id, targetBranchId), eq(branches.isActive, true)))
     .limit(1);
 
   if (!branch) {
@@ -445,7 +457,10 @@ export async function verifyEmployeeBranchLocation(input: {
     await db
       .update(authSessions)
       .set({
-        sessionKind: 'employee_location_passed',
+        sessionKind: isOwnerChallenge
+          ? 'owner_location_passed'
+          : 'employee_location_passed',
+        branchId: branch.id,
         locationLogId: logRow.id,
       })
       .where(eq(authSessions.id, input.challengeSessionId));
@@ -500,7 +515,7 @@ export async function listActivePicsForBranch(branchId: string) {
     .innerJoin(users, eq(employeeProfiles.userId, users.id))
     .where(
       and(
-        eq(employeeProfiles.branchId, branchId),
+        or(eq(employeeProfiles.branchId, branchId), eq(users.role, 'owner')),
         eq(employeeProfiles.isActive, true),
         isNull(employeeProfiles.archivedAt),
         eq(users.isActive, true)
@@ -529,19 +544,19 @@ export async function startCashierSession(input: {
   sessionNumber: string;
 }> {
   await ensureDatabaseBootstrapped();
-  const isOwnerMode = input.challengeKind === 'owner_pin_challenge';
+  const isOwnerMode = input.challengeKind === 'owner_location_passed';
   const isEmployeeMode = input.challengeKind === 'employee_location_passed';
 
   if (!isOwnerMode && !isEmployeeMode) {
     throw new ForbiddenError(
-      'Verifikasi PIN atau verifikasi lokasi cabang belum selesai.'
+      'Verifikasi PIN atau verifikasi lokasi GPS cabang belum selesai.'
     );
   }
 
-  // Branch Employee PIN is strictly bound to its own branch
-  if (isEmployeeMode && input.challengeBranchId !== input.requestedBranchId) {
+  // Verified GPS session must match the requested branch
+  if (input.challengeBranchId !== input.requestedBranchId) {
     throw new ForbiddenError(
-      'PIN karyawan cabang ini tidak dapat digunakan untuk cabang lain.'
+      'Verifikasi lokasi GPS harus dilakukan pada cabang yang dipilih.'
     );
   }
 
@@ -572,7 +587,7 @@ export async function startCashierSession(input: {
     .where(
       and(
         eq(employeeProfiles.id, input.picEmployeeId),
-        eq(employeeProfiles.branchId, branch.id),
+        or(eq(employeeProfiles.branchId, branch.id), eq(users.role, 'owner')),
         eq(employeeProfiles.isActive, true),
         isNull(employeeProfiles.archivedAt),
         eq(users.isActive, true)

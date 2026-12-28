@@ -474,11 +474,20 @@ export async function listBranchesForOwner() {
   ]);
 
   const pinByBranch = new Map(pinRows.map((p) => [p.branchId, p]));
+  const ownerDefaultEmps = empRows
+    .filter((e) => e.userRole === 'owner' && e.isActive)
+    .map((e) => ({
+      id: e.id,
+      displayName: e.displayName,
+      isActive: e.isActive,
+      userRole: e.userRole,
+    }));
   const empsByBranch = new Map<
     string,
     Array<{ id: string; displayName: string; isActive: boolean; userRole: string }>
   >();
   for (const e of empRows) {
+    if (e.userRole === 'owner') continue;
     const arr = empsByBranch.get(e.branchId) ?? [];
     arr.push({
       id: e.id,
@@ -491,6 +500,7 @@ export async function listBranchesForOwner() {
 
   return branchRows.map((b) => {
     const activePin = pinByBranch.get(b.id);
+    const staffList = empsByBranch.get(b.id) ?? [];
     return {
       id: b.id,
       code: b.code,
@@ -505,7 +515,7 @@ export async function listBranchesForOwner() {
       isActive: b.isActive,
       hasActiveEmployeePin: Boolean(activePin),
       pinUpdatedAt: activePin ? activePin.updatedAt.toISOString() : null,
-      employees: empsByBranch.get(b.id) ?? [],
+      employees: [...ownerDefaultEmps, ...staffList],
     };
   });
 }
@@ -676,6 +686,7 @@ export async function updateBranchConfig(input: {
         );
 
       for (const cur of currentBranchEmps) {
+        if (cur.userRole === 'owner') continue;
         if (!checkedSet.has(cur.id)) {
           if (cur.isActive) {
             await tx
@@ -733,8 +744,10 @@ export async function updateBranchConfig(input: {
             userId: employeeProfiles.userId,
             branchId: employeeProfiles.branchId,
             isActive: employeeProfiles.isActive,
+            userRole: users.role,
           })
           .from(employeeProfiles)
+          .innerJoin(users, eq(employeeProfiles.userId, users.id))
           .where(
             and(
               inArray(employeeProfiles.id, input.assignedEmployeeIds),
@@ -743,6 +756,7 @@ export async function updateBranchConfig(input: {
           );
 
         for (const emp of selectedEmps) {
+          if (emp.userRole === 'owner') continue;
           if (emp.branchId !== b.id || !emp.isActive) {
             await tx
               .update(employeeProfiles)
