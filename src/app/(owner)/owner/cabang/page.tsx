@@ -370,8 +370,14 @@ export default function OwnerBranchesPage() {
                       {activeEmps.length > 0 ? (
                         <div className="flex flex-wrap gap-1.5">
                           {activeEmps.map((emp) => (
-                            <Badge key={emp.id} variant="secondary">
+                            <Badge
+                              key={emp.id}
+                              variant={
+                                emp.userRole === 'owner' ? 'default' : 'secondary'
+                              }
+                            >
                               {emp.displayName}
+                              {emp.userRole === 'owner' ? ' • Semua Cabang' : ''}
                             </Badge>
                           ))}
                         </div>
@@ -577,18 +583,27 @@ export default function OwnerBranchesPage() {
                 ) : (
                   <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
                     {allEmployees.map((emp) => {
-                      const checked = editAssignedEmpIds.includes(emp.id);
+                      const isOwner = emp.userRole === 'owner';
+                      const checked =
+                        isOwner || editAssignedEmpIds.includes(emp.id);
                       const isOtherBranch = emp.branchId !== editTarget.id;
                       return (
                         <label
                           key={emp.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-[#EAEAE8] bg-white px-3 py-2 text-xs cursor-pointer hover:bg-[#FAFAF9]"
+                          className={`flex items-center justify-between gap-2 rounded-xl border border-[#EAEAE8] bg-white px-3 py-2 text-xs ${
+                            isOwner
+                              ? 'opacity-80 cursor-default'
+                              : 'cursor-pointer hover:bg-[#FAFAF9]'
+                          }`}
                         >
                           <span className="flex items-center gap-2 min-w-0">
                             <input
                               type="checkbox"
                               checked={checked}
-                              onChange={() => toggleBranchEmployee(emp.id)}
+                              disabled={isOwner}
+                              onChange={() =>
+                                !isOwner && toggleBranchEmployee(emp.id)
+                              }
                               className="h-4 w-4 accent-[#111111] shrink-0"
                             />
                             <span className="font-medium text-[#111111] truncate">
@@ -596,9 +611,11 @@ export default function OwnerBranchesPage() {
                             </span>
                           </span>
                           <span className="text-[10px] text-[#6B6B68] shrink-0">
-                            {isOtherBranch
-                              ? `Saat ini: ${emp.branchName}`
-                              : 'Cabang ini'}
+                            {isOwner
+                              ? 'Default Semua Cabang'
+                              : isOtherBranch
+                                ? `Saat ini: ${emp.branchName}`
+                                : 'Cabang ini'}
                           </span>
                         </label>
                       );

@@ -191,10 +191,23 @@ export default function OwnerReceiptSettingsPage() {
             </label>
             <select
               value={selectedBranchId}
-              onChange={(e) => {
+              onChange={async (e) => {
                 const nextId = e.target.value;
                 setSelectedBranchId(nextId);
                 setSuccessMsg(null);
+                try {
+                  await apiFetch('/api/internal/owner/active-branch', {
+                    method: 'PATCH',
+                    body: JSON.stringify({ branchId: nextId }),
+                  });
+                  window.dispatchEvent(
+                    new CustomEvent('owner-branch-changed', {
+                      detail: { branchId: nextId },
+                    })
+                  );
+                } catch {
+                  // Non-blocking fallback
+                }
                 void loadSettings(nextId);
               }}
               className="h-10 w-full rounded-2xl border border-[#EAEAE8] bg-white px-3 text-sm font-medium text-[#111111]"
