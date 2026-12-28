@@ -17,19 +17,26 @@ export async function GET(request: Request) {
     const challenge = await getChallengeSessionFromCookies();
 
     let targetBranchId: string | null = null;
+    let includeOwners = false;
 
     if (activeSession) {
       if (activeSession.sessionKind === 'owner_full') {
         targetBranchId = requestedBranchId || activeSession.branchId;
+        includeOwners = true;
+      } else if (activeSession.sessionKind === 'owner_cashier') {
+        targetBranchId = activeSession.branchId;
+        includeOwners = true;
       } else {
         targetBranchId = activeSession.branchId;
+        includeOwners = false;
       }
     } else if (challenge) {
-      if (
-        challenge.sessionKind === 'owner_location_passed' ||
-        challenge.sessionKind === 'employee_location_passed'
-      ) {
+      if (challenge.sessionKind === 'owner_location_passed') {
         targetBranchId = challenge.branchId;
+        includeOwners = true;
+      } else if (challenge.sessionKind === 'employee_location_passed') {
+        targetBranchId = challenge.branchId;
+        includeOwners = false;
       } else {
         throw new ForbiddenError(
           'Verifikasi lokasi GPS cabang diperlukan sebelum memilih PIC.'
@@ -43,7 +50,9 @@ export async function GET(request: Request) {
       throw new ForbiddenError('Cabang target tidak ditemukan.');
     }
 
-    const pics = await listActivePicsForBranch(targetBranchId);
+    const pics = await listActivePicsForBranch(targetBranchId, {
+      includeOwners,
+    });
     return okResponse({ branchId: targetBranchId, pics });
   } catch (err) {
     return handleApiError(err);
