@@ -266,13 +266,15 @@ export function PinAccessFlow() {
     }
   }, []);
 
-  const handleOwnerChooseCashier = async () => {
+  const handleOwnerChooseCashier = () => {
     if (!selectedBranch) {
       setErrorMsg('Belum ada cabang aktif yang tersedia.');
       return;
     }
     setIsOwnerCashierMode(true);
-    await loadPicsAndProceed(selectedBranch.id);
+    setErrorMsg(null);
+    setLocationResult(null);
+    setStep('verify_location');
   };
 
   const handleOwnerEmailLogin = async (event: React.FormEvent) => {
@@ -310,6 +312,7 @@ export function PinAccessFlow() {
     setLocationResult(null);
 
     const submitLocation = async (payload: {
+      branchId?: string;
       latitude?: number | null;
       longitude?: number | null;
       accuracyMeters?: number | null;
@@ -320,7 +323,10 @@ export function PinAccessFlow() {
           '/api/internal/auth/verify-location',
           {
             method: 'POST',
-            body: JSON.stringify(payload),
+            body: JSON.stringify({
+              ...payload,
+              branchId: selectedBranch.id,
+            }),
           }
         );
         setLocationResult(res);
@@ -780,11 +786,19 @@ export function PinAccessFlow() {
                 <Badge variant="secondary">{selectedBranch.name}</Badge>
                 <button
                   type="button"
-                  onClick={resetToPin}
+                  onClick={() => {
+                    if (isOwnerCashierMode) {
+                      setErrorMsg(null);
+                      setLocationResult(null);
+                      setStep('owner_choice');
+                    } else {
+                      resetToPin();
+                    }
+                  }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-[#6B6B68] hover:text-[#111111]"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  Ganti PIN
+                  {isOwnerCashierMode ? 'Ganti Cabang / Peran' : 'Ganti PIN'}
                 </button>
               </div>
 

@@ -519,6 +519,11 @@ export function PosTerminal({
                     method: 'PATCH',
                     body: JSON.stringify({ branchId: nextId }),
                   });
+                  window.dispatchEvent(
+                    new CustomEvent('owner-branch-changed', {
+                      detail: { branchId: nextId },
+                    })
+                  );
                 } catch {
                   // Non-blocking
                 }
@@ -1011,34 +1016,6 @@ export function PosTerminal({
               )}
             </div>
 
-            {/* Total Display */}
-            <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-1.5">
-              {discountAmountDec.gt(0) && (
-                <div className="space-y-1 border-b border-dashed border-[#EAEAE8] pb-2 text-xs tabular-nums">
-                  <div className="flex justify-between text-[#6B6B68]">
-                    <span>Subtotal</span>
-                    <span>{formatRupiah(subtotalDec.toFixed(2))}</span>
-                  </div>
-                  <div className="flex justify-between font-medium text-[#166534]">
-                    <span>
-                      Diskon Item ({appliedDiscountCodes.join(', ')})
-                    </span>
-                    <span>-{formatRupiah(discountAmountDec.toFixed(2))}</span>
-                  </div>
-                </div>
-              )}
-              <div className="flex items-baseline justify-between">
-                <span className="text-xs font-medium text-[#6B6B68]">
-                  {discountAmountDec.gt(0)
-                    ? 'Total Setelah Diskon'
-                    : 'Total Tagihan'}
-                </span>
-                <span className="text-2xl font-bold text-[#111111] tabular-nums">
-                  {formatRupiah(finalTotalDec.toFixed(2))}
-                </span>
-              </div>
-            </div>
-
             {/* Payment Method Selector */}
             <div className="space-y-2">
               <p className="text-xs font-medium text-[#6B6B68]">
@@ -1113,20 +1090,6 @@ export function PosTerminal({
                     </button>
                   ))}
                 </div>
-                {cashReceived && (
-                  <div className="flex items-center justify-between text-xs pt-1 tabular-nums">
-                    <span className="text-[#6B6B68]">
-                      {changeDec.gte(0) ? 'Kembalian' : 'Kurang Bayar'}
-                    </span>
-                    <span
-                      className={`font-bold ${
-                        changeDec.gte(0) ? 'text-[#166534]' : 'text-[#991B1B]'
-                      }`}
-                    >
-                      {formatRupiah(changeDec.abs().toFixed(0))}
-                    </span>
-                  </div>
-                )}
               </div>
             )}
 
@@ -1155,6 +1118,74 @@ export function PosTerminal({
                 className="h-9 text-xs rounded-xl"
                 disabled={submitting}
               />
+            </div>
+
+            {/* Detail Pembayaran (Bottom Summary Block) */}
+            <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 space-y-2 text-xs tabular-nums">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B68]">
+                Detail Pembayaran
+              </p>
+              <div className="space-y-1.5">
+                {discountAmountDec.gt(0) && (
+                  <div className="flex items-center justify-between text-[#6B6B68]">
+                    <span>Subtotal</span>
+                    <span>{formatRupiah(subtotalDec.toFixed(2))}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6B6B68]">
+                    Diskon
+                    {appliedDiscountCodes.length > 0
+                      ? ` (${appliedDiscountCodes.join(', ')})`
+                      : ''}
+                  </span>
+                  <span
+                    className={
+                      discountAmountDec.gt(0)
+                        ? 'font-medium text-[#166534]'
+                        : 'text-[#6B6B68]'
+                    }
+                  >
+                    {discountAmountDec.gt(0)
+                      ? `-${formatRupiah(discountAmountDec.toFixed(2))}`
+                      : formatRupiah(0)}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between border-t border-dashed border-[#EAEAE8] pt-2">
+                  <span className="font-semibold text-[#111111]">
+                    Total Tagihan
+                  </span>
+                  <span className="text-xl font-bold text-[#111111]">
+                    {formatRupiah(finalTotalDec.toFixed(2))}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[#6B6B68] pt-0.5">
+                  <span>Uang Diterima</span>
+                  <span className="font-semibold text-[#111111]">
+                    {paymentMethod === 'cash'
+                      ? formatRupiah(cashReceivedDec.toFixed(0))
+                      : formatRupiah(finalTotalDec.toFixed(2))}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between border-t border-[#EAEAE8] pt-2">
+                  <span className="font-semibold text-[#111111]">
+                    {paymentMethod === 'cash' && changeDec.lt(0)
+                      ? 'Kurang Bayar'
+                      : 'Kembalian'}
+                  </span>
+                  <span
+                    className={`text-sm font-bold ${
+                      paymentMethod === 'cash' && changeDec.lt(0)
+                        ? 'text-[#991B1B]'
+                        : 'text-[#166534]'
+                    }`}
+                  >
+                    {paymentMethod === 'cash'
+                      ? formatRupiah(changeDec.abs().toFixed(0))
+                      : formatRupiah(0)}
+                  </span>
+                </div>
+              </div>
             </div>
 
             {checkoutError && (

@@ -132,6 +132,19 @@ export function OwnerShell({
     };
   }, []);
 
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const nextId = (ev as CustomEvent<{ branchId?: string }>).detail
+        ?.branchId;
+      if (nextId) {
+        setActiveBranchId(nextId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, []);
+
   const handleSwitchBranch = async (nextBranchId: string) => {
     if (!nextBranchId || switchingBranch) return;
     setSwitchingBranch(true);
