@@ -75,6 +75,7 @@ export default function OwnerBranchesPage() {
     []
   );
   const [savingEdit, setSavingEdit] = React.useState(false);
+  const [editError, setEditError] = React.useState<string | null>(null);
   const [locatingGps, setLocatingGps] = React.useState(false);
 
   // Rotate Branch PIN Modal
@@ -136,6 +137,7 @@ export default function OwnerBranchesPage() {
         .filter((e) => e.branchId === b.id && e.isActive)
         .map((e) => e.id)
     );
+    setEditError(null);
     setErrorMsg(null);
   };
 
@@ -185,30 +187,41 @@ export default function OwnerBranchesPage() {
     e.preventDefault();
     if (!editTarget || savingEdit) return;
     setSavingEdit(true);
+    setEditError(null);
     setErrorMsg(null);
+    setPinSuccess(null);
     try {
-      await apiFetch(`/api/internal/owner/branches/${editTarget.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          code: editCode.trim().toUpperCase(),
-          name: editName.trim(),
-          address: editAddress.trim(),
-          latitude: editLat.trim(),
-          longitude: editLng.trim(),
-          radiusMeters: Number(editRadius) || 50,
-          maxGpsAccuracyMeters: Number(editAccuracy) || 600,
-          allowNegativeStock: editAllowNeg,
-          assignedEmployeeIds: editAssignedEmpIds,
-        }),
-      });
+      const targetCode = editCode.trim().toUpperCase();
+      const updated = await apiFetch<{ code?: string; name?: string }>(
+        `/api/internal/owner/branches/${editTarget.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            code: targetCode,
+            name: editName.trim(),
+            address: editAddress.trim(),
+            latitude: editLat.trim(),
+            longitude: editLng.trim(),
+            radiusMeters: Number(editRadius) || 50,
+            maxGpsAccuracyMeters: Number(editAccuracy) || 600,
+            allowNegativeStock: editAllowNeg,
+            assignedEmployeeIds: editAssignedEmpIds,
+          }),
+        }
+      );
       setEditTarget(null);
+      setPinSuccess(
+        `Cabang "${updated?.name || editName.trim()}" (${updated?.code || targetCode}) berhasil diperbarui.`
+      );
       await loadData();
+      window.dispatchEvent(new CustomEvent('owner-branches-updated'));
     } catch (err) {
-      setErrorMsg(
+      const msg =
         err instanceof ApiClientError
           ? err.message
-          : 'Gagal menyimpan konfigurasi cabang.'
-      );
+          : 'Gagal menyimpan konfigurasi cabang.';
+      setEditError(msg);
+      setErrorMsg(msg);
     } finally {
       setSavingEdit(false);
     }
@@ -266,6 +279,7 @@ export default function OwnerBranchesPage() {
       setCAddress('');
       setCPin('');
       await loadData();
+      window.dispatchEvent(new CustomEvent('owner-branches-updated'));
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError ? err.message : 'Gagal menambah cabang.'
@@ -664,6 +678,13 @@ export default function OwnerBranchesPage() {
                 />
                 Izinkan penjualan saat stok habis (stok negatif)
               </label>
+
+              {editError && (
+                <div className="flex items-start gap-2 rounded-2xl border border-[#FEE2E2] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{editError}</span>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-1">
                 <Button
