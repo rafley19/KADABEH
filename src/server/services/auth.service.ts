@@ -507,6 +507,54 @@ export async function listActivePicsForBranch(
   await ensureDatabaseBootstrapped();
   const db = getDb();
   const includeOwners = options?.includeOwners === true;
+
+  // Ensure every active Owner user automatically has an active PIC profile across all branches
+  if (includeOwners) {
+    const activeOwners = await db
+      .select({ id: users.id, fullName: users.fullName })
+      .from(users)
+      .where(and(eq(users.role, 'owner'), eq(users.isActive, true)));
+
+    if (activeOwners.length > 0) {
+      const ownerIds = activeOwners.map((o) => o.id);
+      const existingOwnerProfiles = await db
+        .select({
+          id: employeeProfiles.id,
+          userId: employeeProfiles.userId,
+          isActive: employeeProfiles.isActive,
+          archivedAt: employeeProfiles.archivedAt,
+        })
+        .from(employeeProfiles)
+        .where(inArray(employeeProfiles.userId, ownerIds));
+
+      const mapByUser = new Map(
+        existingOwnerProfiles.map((p) => [p.userId, p])
+      );
+      const now = new Date();
+      for (const owner of activeOwners) {
+        const existing = mapByUser.get(owner.id);
+        if (!existing) {
+          await db
+            .insert(employeeProfiles)
+            .values({
+              userId: owner.id,
+              branchId,
+              displayName: `${owner.fullName} (Owner)`,
+              phone: '',
+              notes: 'Akses Default Owner (Semua Cabang)',
+              isActive: true,
+            })
+            .onConflictDoNothing();
+        } else if (!existing.isActive || existing.archivedAt) {
+          await db
+            .update(employeeProfiles)
+            .set({ isActive: true, archivedAt: null, updatedAt: now })
+            .where(eq(employeeProfiles.id, existing.id));
+        }
+      }
+    }
+  }
+
   const rows = await db
     .select({
       id: employeeProfiles.id,

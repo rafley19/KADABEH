@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
@@ -394,4 +394,62 @@ export async function adjustInventoryStock(input: {
   });
 
   return result;
+}
+
+export async function deleteInventoryMovements(input: {
+  movementIds: string[];
+  branchId?: string | null;
+  actorUserId: string | null;
+  ipAddress: string;
+}): Promise<{ deletedCount: number }> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const uniqueIds = Array.from(new Set(input.movementIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new ValidationError(
+      'Pilih minimal 1 catatan mutasi stok untuk dihapus.'
+    );
+  }
+
+  const deletedRows = await db.transaction(async (tx) => {
+    const whereClause = input.branchId
+      ? and(
+          inArray(inventoryMovements.id, uniqueIds),
+          eq(inventoryMovements.branchId, input.branchId)
+        )
+      : inArray(inventoryMovements.id, uniqueIds);
+
+    const rows = await tx
+      .delete(inventoryMovements)
+      .where(whereClause)
+      .returning({
+        id: inventoryMovements.id,
+        branchId: inventoryMovements.branchId,
+      });
+
+    if (rows.length === 0) {
+      throw new NotFoundError('Catatan mutasi stok tidak ditemukan.');
+    }
+
+    await logAudit(
+      {
+        branchId: input.branchId ?? rows[0].branchId,
+        actorUserId: input.actorUserId,
+        action: 'INVENTORY_MOVEMENTS_DELETED',
+        entityType: 'inventory_movement',
+        entityId: rows[0].id,
+        afterJson: {
+          deletedCount: rows.length,
+          deletedIds: rows.map((r) => r.id),
+        },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+
+    return rows;
+  });
+
+  return { deletedCount: deletedRows.length };
 }

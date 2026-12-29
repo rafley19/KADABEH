@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
@@ -1339,5 +1339,133 @@ export async function listPriceHistoryForOwner(
     items,
     availableYears,
     totalFiltered,
+  };
+}
+
+export async function deletePriceHistoryEntries(input: {
+  priceIds: string[];
+  actorUserId: string | null;
+  ipAddress: string;
+}): Promise<{ deletedCount: number; protectedCount: number }> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const uniqueIds = Array.from(new Set(input.priceIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new ValidationError('Pilih minimal 1 riwayat harga untuk dihapus.');
+  }
+
+  const targetRows = await db
+    .select({
+      id: productPrices.id,
+      productId: productPrices.productId,
+      unitId: productPrices.unitId,
+      isActive: productPrices.isActive,
+    })
+    .from(productPrices)
+    .where(inArray(productPrices.id, uniqueIds));
+
+  if (targetRows.length === 0) {
+    throw new NotFoundError('Riwayat perubahan harga tidak ditemukan.');
+  }
+
+  const affectedProductIds = Array.from(
+    new Set(targetRows.map((r) => r.productId))
+  );
+
+  const allProductPriceRows = await db
+    .select({
+      id: productPrices.id,
+      productId: productPrices.productId,
+      unitId: productPrices.unitId,
+      isActive: productPrices.isActive,
+      effectiveFrom: productPrices.effectiveFrom,
+    })
+    .from(productPrices)
+    .where(inArray(productPrices.productId, affectedProductIds))
+    .orderBy(desc(productPrices.effectiveFrom));
+
+  const selectedSet = new Set(targetRows.map((r) => r.id));
+  const groups = new Map<string, (typeof allProductPriceRows)[number][]>();
+  for (const row of allProductPriceRows) {
+    const key = `${row.productId}:${row.unitId}`;
+    const list = groups.get(key) ?? [];
+    list.push(row);
+    groups.set(key, list);
+  }
+
+  const deletableIds: string[] = [];
+  const promoteToActiveIds: string[] = [];
+  let protectedCount = 0;
+
+  for (const rows of groups.values()) {
+    const toDelete = rows.filter((r) => selectedSet.has(r.id));
+    if (toDelete.length === 0) continue;
+
+    const remaining = rows.filter((r) => !selectedSet.has(r.id));
+
+    if (remaining.length === 0) {
+      // Protect the sole/active price entry so product sale price never drops to Rp 0
+      const keepRow = toDelete.find((r) => r.isActive) ?? toDelete[0];
+      protectedCount += 1;
+      for (const r of toDelete) {
+        if (r.id !== keepRow.id) {
+          deletableIds.push(r.id);
+        }
+      }
+      if (!keepRow.isActive) {
+        promoteToActiveIds.push(keepRow.id);
+      }
+    } else {
+      for (const r of toDelete) {
+        deletableIds.push(r.id);
+      }
+      const stillHasActive = remaining.some((r) => r.isActive);
+      if (!stillHasActive) {
+        // remaining is already sorted desc(effectiveFrom)
+        promoteToActiveIds.push(remaining[0].id);
+      }
+    }
+  }
+
+  if (deletableIds.length === 0) {
+    throw new ConflictError(
+      'ACTIVE_PRICE_PROTECTED',
+      'Baris yang dipilih adalah satu-satunya harga aktif produk sehingga tidak dapat dihapus agar harga jual tidak menjadi Rp 0. Ubah harga produk terlebih dahulu atau pilih baris berstatus Riwayat.'
+    );
+  }
+
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(productPrices)
+      .where(inArray(productPrices.id, deletableIds));
+
+    if (promoteToActiveIds.length > 0) {
+      await tx
+        .update(productPrices)
+        .set({ isActive: true, effectiveUntil: null })
+        .where(inArray(productPrices.id, promoteToActiveIds));
+    }
+
+    await logAudit(
+      {
+        actorUserId: input.actorUserId,
+        action: 'PRODUCT_PRICE_HISTORY_DELETED',
+        entityType: 'product_price',
+        entityId: deletableIds[0],
+        afterJson: {
+          deletedCount: deletableIds.length,
+          protectedCount,
+          deletedIds: deletableIds,
+        },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+  });
+
+  return {
+    deletedCount: deletableIds.length,
+    protectedCount,
   };
 }

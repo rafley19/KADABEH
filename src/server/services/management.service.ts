@@ -30,8 +30,72 @@ import { ensureBranchInventoryRows } from './inventory.service';
 // EMPLOYEES & PICs
 // ============================================================================
 
+/**
+ * Ensures every active Owner user automatically has an active, non-archived
+ * PIC profile so Owner always has default access across all branches without
+ * ever needing to register manually in Menu Karyawan.
+ */
+async function ensureActiveOwnersHavePicProfiles(): Promise<void> {
+  const db = getDb();
+  const [activeOwners, firstBranchRows] = await Promise.all([
+    db
+      .select({
+        id: users.id,
+        fullName: users.fullName,
+      })
+      .from(users)
+      .where(and(eq(users.role, 'owner'), eq(users.isActive, true))),
+    db
+      .select({ id: branches.id, phone: branches.phone })
+      .from(branches)
+      .where(eq(branches.isActive, true))
+      .orderBy(asc(branches.createdAt))
+      .limit(1),
+  ]);
+
+  const primaryBranch = firstBranchRows[0];
+  if (activeOwners.length === 0 || !primaryBranch) return;
+
+  const ownerIds = activeOwners.map((o) => o.id);
+  const existingProfiles = await db
+    .select({
+      id: employeeProfiles.id,
+      userId: employeeProfiles.userId,
+      isActive: employeeProfiles.isActive,
+      archivedAt: employeeProfiles.archivedAt,
+    })
+    .from(employeeProfiles)
+    .where(inArray(employeeProfiles.userId, ownerIds));
+
+  const profileByUserId = new Map(existingProfiles.map((p) => [p.userId, p]));
+  const now = new Date();
+
+  for (const owner of activeOwners) {
+    const existing = profileByUserId.get(owner.id);
+    if (!existing) {
+      await db
+        .insert(employeeProfiles)
+        .values({
+          userId: owner.id,
+          branchId: primaryBranch.id,
+          displayName: `${owner.fullName} (Owner)`,
+          phone: primaryBranch.phone || '',
+          notes: 'Akses Default Owner (Semua Cabang)',
+          isActive: true,
+        })
+        .onConflictDoNothing();
+    } else if (!existing.isActive || existing.archivedAt) {
+      await db
+        .update(employeeProfiles)
+        .set({ isActive: true, archivedAt: null, updatedAt: now })
+        .where(eq(employeeProfiles.id, existing.id));
+    }
+  }
+}
+
 export async function listEmployeesForOwner() {
   await ensureDatabaseBootstrapped();
+  await ensureActiveOwnersHavePicProfiles();
   const db = getDb();
 
   const [empRows, branchRows] = await Promise.all([
@@ -184,6 +248,13 @@ export async function updateEmployeePic(input: {
   const emp = empRow.profile;
   const isOwnerUser = empRow.userRole === 'owner';
 
+  if (isOwnerUser) {
+    throw new ConflictError(
+      'OWNER_DEFAULT_ACCESS',
+      'Akun Owner sudah menjadi default akses semua cabang dan dikelola melalui menu Pengaturan.'
+    );
+  }
+
   const nextName =
     input.displayName !== undefined ? input.displayName.trim() : emp.displayName;
   if (nextName.length < 2) {
@@ -316,17 +387,14 @@ export async function deleteEmployeePic(input: {
 
   if (!emp) throw new NotFoundError('Data karyawan tidak ditemukan.');
 
-  // Never lock out the Owner login account when removing a redundant Owner PIC profile
-  let keepLoginAccount = false;
   if (emp.userRole === 'owner') {
-    const activeOwners = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.role, 'owner'), eq(users.isActive, true)));
-    if (activeOwners.length <= 1 || emp.userId === input.actorUserId) {
-      keepLoginAccount = true;
-    }
+    throw new ConflictError(
+      'OWNER_DEFAULT_ACCESS',
+      'Akun Owner sudah menjadi default akses semua cabang dan tidak dapat dihapus dari menu Karyawan. Kelola akun Owner di menu Pengaturan.'
+    );
   }
+
+  const keepLoginAccount = false;
 
   const [ordRef, csRef, csmRef, ccRef] = await Promise.all([
     db
@@ -442,6 +510,7 @@ export async function deleteEmployeePic(input: {
 
 export async function listBranchesForOwner() {
   await ensureDatabaseBootstrapped();
+  await ensureActiveOwnersHavePicProfiles();
   const db = getDb();
 
   const [branchRows, pinRows, empRows] = await Promise.all([
@@ -580,7 +649,8 @@ export async function createBranch(input: {
       businessName: 'KANDANG AYAM BABEH',
       address: b.address,
       phone: b.phone,
-      footerMessage: 'Terima kasih sudah berbelanja!',
+      footerMessage:
+        'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.',
       paperWidthMm: '58',
       updatedBy: input.actorUserId,
     });
@@ -608,6 +678,7 @@ export async function createBranch(input: {
 
 export async function updateBranchConfig(input: {
   branchId: string;
+  code?: string;
   name?: string;
   address?: string;
   phone?: string;
@@ -631,11 +702,36 @@ export async function updateBranchConfig(input: {
     .limit(1);
   if (!b) throw new NotFoundError('Cabang tidak ditemukan.');
 
+  let nextCode = b.code;
+  if (input.code !== undefined) {
+    const cleanedCode = input.code.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{2,20}$/.test(cleanedCode)) {
+      throw new ValidationError(
+        'Kode cabang harus 2–20 karakter (huruf, angka, tanda hubung -, atau garis bawah _).'
+      );
+    }
+    if (cleanedCode !== b.code) {
+      const [dupCode] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(and(eq(branches.code, cleanedCode), ne(branches.id, b.id)))
+        .limit(1);
+      if (dupCode) {
+        throw new ConflictError(
+          'BRANCH_CODE_EXISTS',
+          `Kode cabang "${cleanedCode}" sudah digunakan cabang lain.`
+        );
+      }
+      nextCode = cleanedCode;
+    }
+  }
+
   const now = new Date();
   const updated = await db.transaction(async (tx) => {
     const [row] = await tx
       .update(branches)
       .set({
+        code: nextCode,
         name: input.name !== undefined ? input.name.trim() : b.name,
         address: input.address !== undefined ? input.address.trim() : b.address,
         phone: input.phone !== undefined ? input.phone.trim() : b.phone,
@@ -664,6 +760,29 @@ export async function updateBranchConfig(input: {
       })
       .where(eq(branches.id, b.id))
       .returning();
+
+    // Sync existing cashier session numbers when branch code changes (e.g., SES-CBG-01-... -> SES-NEWCODE-...)
+    if (nextCode !== b.code) {
+      const branchSessions = await tx
+        .select({
+          id: cashierSessions.id,
+          sessionNumber: cashierSessions.sessionNumber,
+        })
+        .from(cashierSessions)
+        .where(eq(cashierSessions.branchId, b.id));
+      const oldPrefix = `SES-${b.code}-`;
+      const newPrefix = `SES-${nextCode}-`;
+      for (const s of branchSessions) {
+        if (s.sessionNumber.startsWith(oldPrefix)) {
+          const nextSessionNumber =
+            newPrefix + s.sessionNumber.slice(oldPrefix.length);
+          await tx
+            .update(cashierSessions)
+            .set({ sessionNumber: nextSessionNumber, updatedAt: now })
+            .where(eq(cashierSessions.id, s.id));
+        }
+      }
+    }
 
     // Sync assigned employees selected from Branch Management modal (handles both checked & unchecked)
     if (Array.isArray(input.assignedEmployeeIds)) {
@@ -1735,7 +1854,8 @@ export async function getReceiptSettingsForOwner(
         showLogo: false,
         address: '',
         phone: '',
-        footerMessage: 'Terima kasih sudah berbelanja!',
+        footerMessage:
+          'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.',
         paperWidthMm: '58' as const,
       },
     };
@@ -1769,7 +1889,8 @@ export async function getReceiptSettingsForOwner(
         address: targetBranch.address,
         phone: targetBranch.phone,
         footerMessage:
-          globalFallback?.footerMessage || 'Terima kasih sudah berbelanja!',
+          globalFallback?.footerMessage ||
+          'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.',
         paperWidthMm:
           globalFallback?.paperWidthMm === '80' ? ('80' as const) : ('58' as const),
       };

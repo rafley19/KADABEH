@@ -1009,7 +1009,8 @@ export async function getReceiptData(
       address: fallbackSetting?.address || orderRow.branchAddress,
       phone: fallbackSetting?.phone || orderRow.branchPhone,
       footerMessage:
-        fallbackSetting?.footerMessage || 'Terima kasih sudah berbelanja!',
+        fallbackSetting?.footerMessage ||
+        'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.',
       paperWidthMm: fallbackSetting?.paperWidthMm === '80' ? '80' : '58',
     },
     items: itemsRows,
