@@ -761,7 +761,7 @@ export async function updateBranchConfig(input: {
       .where(eq(branches.id, b.id))
       .returning();
 
-    // Sync existing cashier session numbers when branch code changes (e.g., SES-CBG-01-... -> SES-NEWCODE-...)
+    // Sync existing cashier session numbers when branch code changes (e.g., SES-CBG-01-20261228-7673 -> SES-KAB-01-20261228-7673)
     if (nextCode !== b.code) {
       const branchSessions = await tx
         .select({
@@ -773,9 +773,17 @@ export async function updateBranchConfig(input: {
       const oldPrefix = `SES-${b.code}-`;
       const newPrefix = `SES-${nextCode}-`;
       for (const s of branchSessions) {
+        let nextSessionNumber: string | null = null;
         if (s.sessionNumber.startsWith(oldPrefix)) {
-          const nextSessionNumber =
+          nextSessionNumber =
             newPrefix + s.sessionNumber.slice(oldPrefix.length);
+        } else {
+          const match = s.sessionNumber.match(/^SES-.+-(\d{8}-.+)$/);
+          if (match) {
+            nextSessionNumber = `${newPrefix}${match[1]}`;
+          }
+        }
+        if (nextSessionNumber && nextSessionNumber !== s.sessionNumber) {
           await tx
             .update(cashierSessions)
             .set({ sessionNumber: nextSessionNumber, updatedAt: now })
@@ -923,6 +931,7 @@ export async function updateBranchConfig(input: {
         entityType: 'branch',
         entityId: b.id,
         afterJson: {
+          code: row.code,
           name: row.name,
           latitude: row.latitude,
           longitude: row.longitude,
