@@ -110,27 +110,24 @@ export function OwnerShell({
   );
   const [switchingBranch, setSwitchingBranch] = React.useState(false);
 
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await apiFetch<{
-          activeBranchId: string | null;
-          branches: Array<{ id: string; code: string; name: string }>;
-        }>('/api/internal/owner/active-branch');
-        if (!active) return;
-        setBranches(res.branches || []);
-        if (res.activeBranchId) {
-          setActiveBranchId(res.activeBranchId);
-        }
-      } catch {
-        // Non-blocking fallback
+  const loadOwnerBranches = React.useCallback(async () => {
+    try {
+      const res = await apiFetch<{
+        activeBranchId: string | null;
+        branches: Array<{ id: string; code: string; name: string }>;
+      }>('/api/internal/owner/active-branch');
+      setBranches(res.branches || []);
+      if (res.activeBranchId) {
+        setActiveBranchId(res.activeBranchId);
       }
-    })();
-    return () => {
-      active = false;
-    };
+    } catch {
+      // Non-blocking fallback
+    }
   }, []);
+
+  React.useEffect(() => {
+    void loadOwnerBranches();
+  }, [loadOwnerBranches]);
 
   React.useEffect(() => {
     const onBranchChanged = (ev: Event) => {
@@ -140,10 +137,16 @@ export function OwnerShell({
         setActiveBranchId(nextId);
       }
     };
+    const onBranchesUpdated = () => {
+      void loadOwnerBranches();
+    };
     window.addEventListener('owner-branch-changed', onBranchChanged);
-    return () =>
+    window.addEventListener('owner-branches-updated', onBranchesUpdated);
+    return () => {
       window.removeEventListener('owner-branch-changed', onBranchChanged);
-  }, []);
+      window.removeEventListener('owner-branches-updated', onBranchesUpdated);
+    };
+  }, [loadOwnerBranches]);
 
   const handleSwitchBranch = async (nextBranchId: string) => {
     if (!nextBranchId || switchingBranch) return;
