@@ -38,7 +38,8 @@ export const DUMMY_RECEIPT_PREVIEW: ReceiptSnapshotData = {
     showLogo: false,
     address: 'Jl. Contoh No. 123, Jakarta',
     phone: '081234567890',
-    footerMessage: 'Terima kasih sudah berbelanja! Simpan struk ini.',
+    footerMessage:
+      'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.',
     paperWidthMm: '58',
   },
   items: [
@@ -229,11 +230,6 @@ export function ThermalReceiptPaper({
             <span>Kembalian</span>
             <span>{formatRupiah(receipt.payment.changeIdr)}</span>
           </div>
-        )}
-        {receipt.payment.status === 'waiting_verification' && (
-          <p className="text-[9px] text-[#92400E] pt-1">
-            * Transfer Bank dicatat (menunggu verifikasi mutasi Owner)
-          </p>
         )}
       </div>
 

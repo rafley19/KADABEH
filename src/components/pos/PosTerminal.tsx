@@ -508,9 +508,8 @@ export function PosTerminal({
             <span className="font-bold">Kasir</span>
           </h1>
           <p className="text-xs sm:text-sm text-[#6B6B68] mt-0.5">
-            Halo, <strong className="text-[#111111]">{picName}</strong> •{' '}
-            <strong className="text-[#111111]">{activeBranchName}</strong>.
-            Pilih item untuk mulai transaksi.
+            Halo, <strong className="text-[#111111]">{picName}</strong>. Pilih
+            item untuk mulai transaksi.
           </p>
         </div>
 
