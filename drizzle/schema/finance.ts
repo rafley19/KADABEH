@@ -163,7 +163,9 @@ export const receiptSettings = pgTable('receipt_settings', {
   phone: text('phone').notNull().default(''),
   footerMessage: text('footer_message')
     .notNull()
-    .default('Terima kasih sudah berbelanja!'),
+    .default(
+      'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.'
+    ),
   paperWidthMm: text('paper_width_mm').notNull().default('58'), // '58' | '80'
   updatedBy: uuid('updated_by').references(() => users.id, {
     onDelete: 'set null',
