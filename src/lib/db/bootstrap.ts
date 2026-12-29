@@ -467,8 +467,14 @@ async function seedDefaultsIfEmpty(): Promise<void> {
     await db.insert(expenseCategories).values({ name }).onConflictDoNothing();
   }
 
-  // 9. Seed default receipt settings (and upgrade legacy default name)
-  const existingReceipt = await db.select().from(receiptSettings).limit(1);
+  // 9. Seed default receipt settings (and upgrade legacy default name & footer)
+  const DEFAULT_RECEIPT_FOOTER =
+    'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.';
+  const LEGACY_RECEIPT_FOOTERS = new Set([
+    'Terima kasih sudah berbelanja!',
+    'Terima kasih sudah berbelanja! Simpan struk ini.',
+  ]);
+  const existingReceipt = await db.select().from(receiptSettings);
   if (existingReceipt.length === 0) {
     await db.insert(receiptSettings).values({
       branchId: primaryBranch.id,
@@ -477,16 +483,30 @@ async function seedDefaultsIfEmpty(): Promise<void> {
       showLogo: false,
       address: primaryBranch.address,
       phone: primaryBranch.phone,
-      footerMessage: 'Terima kasih sudah berbelanja!',
+      footerMessage: DEFAULT_RECEIPT_FOOTER,
       paperWidthMm: '58',
       updatedBy: ownerUser.id,
     });
   } else {
     for (const r of existingReceipt) {
+      const updates: {
+        businessName?: string;
+        footerMessage?: string;
+        updatedAt: Date;
+      } = { updatedAt: new Date() };
+      let needsUpdate = false;
       if (r.businessName === 'TOKO AYAM & TELUR') {
+        updates.businessName = 'KANDANG AYAM BABEH';
+        needsUpdate = true;
+      }
+      if (LEGACY_RECEIPT_FOOTERS.has((r.footerMessage || '').trim())) {
+        updates.footerMessage = DEFAULT_RECEIPT_FOOTER;
+        needsUpdate = true;
+      }
+      if (needsUpdate) {
         await db
           .update(receiptSettings)
-          .set({ businessName: 'KANDANG AYAM BABEH', updatedAt: new Date() })
+          .set(updates)
           .where(eq(receiptSettings.id, r.id));
       }
     }
