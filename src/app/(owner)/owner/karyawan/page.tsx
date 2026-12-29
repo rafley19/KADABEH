@@ -7,6 +7,7 @@ import {
   Loader2,
   Pencil,
   Plus,
+  ShieldCheck,
   Trash2,
   Users,
   X,
@@ -246,11 +247,62 @@ export default function OwnerEmployeesPage() {
         </div>
       )}
 
+      {!loading &&
+        (() => {
+          const ownerDefaults = employees.filter((e) => e.userRole === 'owner');
+          if (ownerDefaults.length === 0) return null;
+          return (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ShieldCheck className="h-4 w-4" />
+                  Akses Default Owner (Semua Cabang)
+                </CardTitle>
+                <p className="text-xs text-[#6B6B68]">
+                  Akun Owner secara default otomatis memiliki akses penuh ke
+                  seluruh cabang tanpa perlu didaftarkan di menu Karyawan.
+                  Kelola akun Owner melalui menu Pengaturan.
+                </p>
+              </CardHeader>
+              <CardContent>
+                <div className="divide-y divide-[#EAEAE8] rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-4">
+                  {ownerDefaults.map((own) => (
+                    <div
+                      key={own.id}
+                      className="py-3 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-[#111111]">
+                            {own.displayName}
+                          </span>
+                          <Badge variant="default">
+                            Default • Semua Cabang
+                          </Badge>
+                          <Badge variant="success">Aktif</Badge>
+                        </div>
+                        {own.phone && (
+                          <p className="text-xs text-[#6B6B68] tabular-nums">
+                            {own.phone}
+                          </p>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-[#6B6B68]">
+                        Akses otomatis via PIN Owner
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })()}
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Users className="h-4 w-4" />
-            Daftar PIC Kasir
+            Daftar PIC Kasir / Karyawan
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -259,63 +311,75 @@ export default function OwnerEmployeesPage() {
               <Loader2 className="h-4 w-4 animate-spin" />
               Memuat daftar karyawan...
             </div>
-          ) : (
-            <div className="divide-y divide-[#EAEAE8]">
-              {employees.map((emp) => (
-                <div
-                  key={emp.id}
-                  className="py-3.5 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-[#111111]">
-                        {emp.displayName}
-                      </span>
-                      <Badge variant="secondary">{emp.branchName}</Badge>
-                      <Badge variant={emp.isActive ? 'success' : 'danger'}>
-                        {emp.isActive ? 'Aktif' : 'Nonaktif'}
-                      </Badge>
+          ) : (() => {
+            const staffOnly = employees.filter((e) => e.userRole !== 'owner');
+            if (staffOnly.length === 0) {
+              return (
+                <p className="py-8 text-center text-sm text-[#6B6B68]">
+                  Belum ada karyawan cabang terdaftar. Klik{' '}
+                  <strong>Tambah Karyawan / PIC</strong> untuk menambahkan staf
+                  kasir.
+                </p>
+              );
+            }
+            return (
+              <div className="divide-y divide-[#EAEAE8]">
+                {staffOnly.map((emp) => (
+                  <div
+                    key={emp.id}
+                    className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-[#111111]">
+                          {emp.displayName}
+                        </span>
+                        <Badge variant="secondary">{emp.branchName}</Badge>
+                        <Badge variant={emp.isActive ? 'success' : 'danger'}>
+                          {emp.isActive ? 'Aktif' : 'Nonaktif'}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-[#6B6B68]">
+                        {[emp.phone, emp.notes].filter(Boolean).join(' • ') ||
+                          'PIC Kasir Aktif'}
+                      </p>
                     </div>
-                    <p className="text-xs text-[#6B6B68]">
-                      {[emp.phone, emp.notes].filter(Boolean).join(' • ') ||
-                        'PIC Kasir Aktif'}
-                    </p>
-                  </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openEditModal(emp)}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      Ubah
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void handleToggle(emp)}
-                    >
-                      {emp.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setDeleteTarget(emp)}
-                      className="px-2.5 border-[#FEE2E2] text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
-                      title="Hapus karyawan"
-                      aria-label={`Hapus ${emp.displayName}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openEditModal(emp)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Ubah
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void handleToggle(emp)}
+                      >
+                        {emp.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDeleteTarget(emp)}
+                        className="px-2.5 border-[#FEE2E2] text-[#991B1B] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                        title="Hapus karyawan"
+                        aria-label={`Hapus ${emp.displayName}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
 

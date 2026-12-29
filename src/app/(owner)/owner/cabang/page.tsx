@@ -62,6 +62,7 @@ export default function OwnerBranchesPage() {
 
   // Edit GPS / Config Modal
   const [editTarget, setEditTarget] = React.useState<BranchRow | null>(null);
+  const [editCode, setEditCode] = React.useState('');
   const [editName, setEditName] = React.useState('');
   const [editLat, setEditLat] = React.useState('');
   const [editLng, setEditLng] = React.useState('');
@@ -121,6 +122,7 @@ export default function OwnerBranchesPage() {
 
   const openEdit = (b: BranchRow) => {
     setEditTarget(b);
+    setEditCode(b.code);
     setEditName(b.name);
     setEditLat(b.latitude);
     setEditLng(b.longitude);
@@ -188,6 +190,7 @@ export default function OwnerBranchesPage() {
       await apiFetch(`/api/internal/owner/branches/${editTarget.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
+          code: editCode.trim().toUpperCase(),
           name: editName.trim(),
           address: editAddress.trim(),
           latitude: editLat.trim(),
@@ -471,17 +474,45 @@ export default function OwnerBranchesPage() {
             )}
 
             <form onSubmit={handleSaveEdit} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-medium text-[#6B6B68] mb-1">
-                  Nama Cabang *
-                </label>
-                <Input
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  placeholder="Contoh: Cabang Utama / Cabang Bekasi"
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                    Kode Cabang *
+                  </label>
+                  <Input
+                    value={editCode}
+                    onChange={(e) =>
+                      setEditCode(
+                        e.target.value
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9_-]/g, '')
+                          .slice(0, 20)
+                      )
+                    }
+                    placeholder="CBG-01"
+                    className="font-mono uppercase"
+                    required
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-[#6B6B68] mb-1">
+                    Nama Cabang *
+                  </label>
+                  <Input
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    placeholder="Contoh: Cabang Utama / Cabang Bekasi"
+                    required
+                  />
+                </div>
               </div>
+              <p className="text-[11px] text-[#6B6B68] -mt-1.5">
+                Kode Cabang tampil di nomor sesi kasir (
+                <span className="font-mono">
+                  SES-{editCode || 'CBG-01'}-...
+                </span>
+                ), badge cabang, dan seluruh dropdown cabang.
+              </p>
               <div>
                 <label className="block text-xs font-medium text-[#6B6B68] mb-1">
                   Alamat Cabang

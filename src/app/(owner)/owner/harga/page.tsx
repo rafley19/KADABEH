@@ -10,6 +10,7 @@ import {
   Percent,
   RotateCcw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
@@ -75,6 +76,12 @@ export default function OwnerPricesPage() {
   const [historySort, setHistorySort] = React.useState<
     'newest' | 'highest' | 'lowest'
   >('newest');
+  const [selectedHistoryIds, setSelectedHistoryIds] = React.useState<string[]>(
+    []
+  );
+  const [confirmDeleteHistory, setConfirmDeleteHistory] = React.useState(false);
+  const [deletingHistory, setDeletingHistory] = React.useState(false);
+  const [historyNotice, setHistoryNotice] = React.useState<string | null>(null);
   const initialLoadedRef = React.useRef(false);
 
   // Edit price modal
@@ -124,6 +131,8 @@ export default function OwnerPricesPage() {
       }>(url);
       setProducts(res.products || []);
       setHistory(res.history || []);
+      setSelectedHistoryIds([]);
+      setConfirmDeleteHistory(false);
       setHistoryYears(res.historyYears || []);
       setHistoryTotal(
         typeof res.historyTotal === 'number'
@@ -218,6 +227,58 @@ export default function OwnerPricesPage() {
       );
     } finally {
       setSavingMarkup(false);
+    }
+  };
+
+  const toggleHistorySelect = (id: string) => {
+    setSelectedHistoryIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+    setConfirmDeleteHistory(false);
+  };
+
+  const allHistorySelected =
+    history.length > 0 && selectedHistoryIds.length === history.length;
+
+  const toggleSelectAllHistory = () => {
+    if (allHistorySelected) {
+      setSelectedHistoryIds([]);
+    } else {
+      setSelectedHistoryIds(history.map((h) => h.id));
+    }
+    setConfirmDeleteHistory(false);
+  };
+
+  const handleBulkDeleteHistory = async () => {
+    if (deletingHistory || selectedHistoryIds.length === 0) return;
+    setDeletingHistory(true);
+    setErrorMsg(null);
+    setHistoryNotice(null);
+    try {
+      const res = await apiFetch<{
+        deletedCount: number;
+        protectedCount: number;
+      }>('/api/internal/owner/prices', {
+        method: 'DELETE',
+        body: JSON.stringify({ ids: selectedHistoryIds }),
+      });
+      setSelectedHistoryIds([]);
+      setConfirmDeleteHistory(false);
+      setHistoryNotice(
+        res.protectedCount > 0
+          ? `${res.deletedCount} riwayat harga dihapus (${res.protectedCount} harga Aktif tunggal dipertahankan agar harga jual produk tidak menjadi Rp 0).`
+          : `${res.deletedCount} riwayat perubahan harga berhasil dihapus.`
+      );
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus riwayat perubahan harga.'
+      );
+      setConfirmDeleteHistory(false);
+    } finally {
+      setDeletingHistory(false);
     }
   };
 
@@ -408,26 +469,78 @@ export default function OwnerPricesPage() {
                 {historyTotal} data
               </Badge>
             </CardTitle>
-            {(historyYear ||
-              historyMonth ||
-              historyProductId ||
-              historySort !== 'newest') && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setHistoryYear('');
-                  setHistoryMonth('');
-                  setHistoryProductId('');
-                  setHistorySort('newest');
-                }}
-                className="h-8 text-xs"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset Filter
-              </Button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {history.length > 0 && (
+                <label className="inline-flex items-center gap-1.5 rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-3 py-1.5 text-xs text-[#111111] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={allHistorySelected}
+                    onChange={toggleSelectAllHistory}
+                    className="h-3.5 w-3.5 accent-[#111111]"
+                  />
+                  <span>Pilih Semua</span>
+                </label>
+              )}
+
+              {selectedHistoryIds.length > 0 &&
+                (confirmDeleteHistory ? (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={deletingHistory}
+                      onClick={() => void handleBulkDeleteHistory()}
+                      className="h-8 bg-[#991B1B] hover:bg-[#7F1D1D] text-white text-xs"
+                    >
+                      {deletingHistory
+                        ? 'Menghapus...'
+                        : `Ya, Hapus (${selectedHistoryIds.length})`}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={deletingHistory}
+                      onClick={() => setConfirmDeleteHistory(false)}
+                      className="h-8 text-xs"
+                    >
+                      Batal
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setConfirmDeleteHistory(true)}
+                    className="h-8 text-xs border-[#FECACA] text-[#991B1B] hover:bg-[#FEF2F2]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus Terpilih ({selectedHistoryIds.length})
+                  </Button>
+                ))}
+
+              {(historyYear ||
+                historyMonth ||
+                historyProductId ||
+                historySort !== 'newest') && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setHistoryYear('');
+                    setHistoryMonth('');
+                    setHistoryProductId('');
+                    setHistorySort('newest');
+                  }}
+                  className="h-8 text-xs"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Reset Filter
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -491,7 +604,20 @@ export default function OwnerPricesPage() {
             </select>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          {historyNotice && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-3.5 py-2.5 text-xs text-[#166534]">
+              <span>{historyNotice}</span>
+              <button
+                type="button"
+                onClick={() => setHistoryNotice(null)}
+                className="underline shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
           {historyLoading ? (
             <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#6B6B68]">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -503,30 +629,46 @@ export default function OwnerPricesPage() {
             </p>
           ) : (
             <div className="space-y-2">
-              {history.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-4 py-2.5 text-xs"
-                >
-                  <div>
-                    <span className="font-semibold text-[#111111]">
-                      {item.productName}
-                    </span>{' '}
-                    <span className="text-[#6B6B68]">/ {item.unitCode}</span>
-                    <p className="text-[11px] text-[#6B6B68] tabular-nums mt-0.5">
-                      Berlaku sejak {formatWibDateTime(item.effectiveFrom)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-bold text-sm text-[#111111] tabular-nums">
-                      {formatRupiah(item.salePriceIdr)}
-                    </span>
-                    <Badge variant={item.isActive ? 'success' : 'secondary'}>
-                      {item.isActive ? 'Aktif' : 'Riwayat'}
-                    </Badge>
-                  </div>
-                </div>
-              ))}
+              {history.map((item) => {
+                const isSelected = selectedHistoryIds.includes(item.id);
+                return (
+                  <label
+                    key={item.id}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'border-[#111111] bg-[#F5F5F4]'
+                        : 'border-[#EAEAE8] bg-[#FAFAF9] hover:bg-[#F5F5F4]/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleHistorySelect(item.id)}
+                        aria-label={`Pilih riwayat harga ${item.productName}`}
+                        className="h-4 w-4 accent-[#111111] shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <span className="font-semibold text-[#111111]">
+                          {item.productName}
+                        </span>{' '}
+                        <span className="text-[#6B6B68]">/ {item.unitCode}</span>
+                        <p className="text-[11px] text-[#6B6B68] tabular-nums mt-0.5">
+                          Berlaku sejak {formatWibDateTime(item.effectiveFrom)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-bold text-sm text-[#111111] tabular-nums">
+                        {formatRupiah(item.salePriceIdr)}
+                      </span>
+                      <Badge variant={item.isActive ? 'success' : 'secondary'}>
+                        {item.isActive ? 'Aktif' : 'Riwayat'}
+                      </Badge>
+                    </div>
+                  </label>
+                );
+              })}
             </div>
           )}
         </CardContent>

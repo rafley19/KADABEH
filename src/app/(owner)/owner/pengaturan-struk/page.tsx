@@ -40,7 +40,8 @@ export default function OwnerReceiptSettingsPage() {
     showLogo: false,
     address: '',
     phone: '',
-    footerMessage: 'Terima kasih sudah berbelanja!',
+    footerMessage:
+      'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.',
     paperWidthMm: '58',
   });
   const [loading, setLoading] = React.useState(true);
@@ -73,7 +74,8 @@ export default function OwnerReceiptSettingsPage() {
           address: res.settings.address || '',
           phone: res.settings.phone || '',
           footerMessage:
-            res.settings.footerMessage || 'Terima kasih sudah berbelanja!',
+            res.settings.footerMessage ||
+            'Terima kasih telah berbelanja. Simpan struk ini sebagai bukti transaksi.',
           paperWidthMm: res.settings.paperWidthMm === '80' ? '80' : '58',
         });
       }

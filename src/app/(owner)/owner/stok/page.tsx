@@ -10,6 +10,7 @@ import {
   Loader2,
   Search,
   SlidersHorizontal,
+  Trash2,
   X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
@@ -101,6 +102,15 @@ export default function OwnerStockPage() {
   const [saving, setSaving] = React.useState(false);
   const [modalError, setModalError] = React.useState<string | null>(null);
 
+  // Bulk delete ledger movements
+  const [selectedMovementIds, setSelectedMovementIds] = React.useState<
+    string[]
+  >([]);
+  const [confirmDeleteMovements, setConfirmDeleteMovements] =
+    React.useState(false);
+  const [deletingMovements, setDeletingMovements] = React.useState(false);
+  const [ledgerNotice, setLedgerNotice] = React.useState<string | null>(null);
+
   const loadData = React.useCallback(async (branchIdOverride?: string) => {
     setLoading(true);
     setErrorMsg(null);
@@ -124,6 +134,8 @@ export default function OwnerStockPage() {
       }
       setItems(res.items || []);
       setMovements(res.movements || []);
+      setSelectedMovementIds([]);
+      setConfirmDeleteMovements(false);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
@@ -215,6 +227,65 @@ export default function OwnerStockPage() {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const visibleMovements = React.useMemo(
+    () => movements.slice(0, 25),
+    [movements]
+  );
+
+  const allMovementsSelected =
+    visibleMovements.length > 0 &&
+    selectedMovementIds.length === visibleMovements.length;
+
+  const toggleMovementSelect = (id: string) => {
+    setSelectedMovementIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+    setConfirmDeleteMovements(false);
+  };
+
+  const toggleSelectAllMovements = () => {
+    if (allMovementsSelected) {
+      setSelectedMovementIds([]);
+    } else {
+      setSelectedMovementIds(visibleMovements.map((m) => m.id));
+    }
+    setConfirmDeleteMovements(false);
+  };
+
+  const handleBulkDeleteMovements = async () => {
+    if (deletingMovements || selectedMovementIds.length === 0) return;
+    setDeletingMovements(true);
+    setErrorMsg(null);
+    setLedgerNotice(null);
+    try {
+      const res = await apiFetch<{ deletedCount: number }>(
+        '/api/internal/owner/inventory',
+        {
+          method: 'DELETE',
+          body: JSON.stringify({
+            ids: selectedMovementIds,
+            branchId: selectedBranchId || undefined,
+          }),
+        }
+      );
+      setSelectedMovementIds([]);
+      setConfirmDeleteMovements(false);
+      setLedgerNotice(
+        `${res.deletedCount} catatan mutasi stok berhasil dihapus (saldo stok saat ini tidak berubah).`
+      );
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus catatan mutasi stok.'
+      );
+      setConfirmDeleteMovements(false);
+    } finally {
+      setDeletingMovements(false);
     }
   };
 
@@ -384,37 +455,119 @@ export default function OwnerStockPage() {
 
       {/* Inventory Ledger */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <ArrowDownUp className="h-4 w-4" />
-            Kartu Mutasi Stok Terbaru (Ledger)
-          </CardTitle>
-          <CardDescription>
-            Catatan permanen seluruh stok masuk, penjualan kasir, dan opname.
-          </CardDescription>
+        <CardHeader className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <ArrowDownUp className="h-4 w-4" />
+              Kartu Mutasi Stok Terbaru (Ledger)
+            </CardTitle>
+            <CardDescription className="mt-1">
+              Catatan riwayat stok masuk, penjualan kasir, dan opname. Menghapus
+              catatan mutasi tidak mengubah saldo stok saat ini.
+            </CardDescription>
+          </div>
+
+          {visibleMovements.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <label className="inline-flex items-center gap-1.5 rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-3 py-1.5 text-xs text-[#111111] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allMovementsSelected}
+                  onChange={toggleSelectAllMovements}
+                  className="h-3.5 w-3.5 accent-[#111111]"
+                />
+                <span>Pilih Semua</span>
+              </label>
+
+              {selectedMovementIds.length > 0 &&
+                (confirmDeleteMovements ? (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={deletingMovements}
+                      onClick={() => void handleBulkDeleteMovements()}
+                      className="h-8 bg-[#991B1B] hover:bg-[#7F1D1D] text-white text-xs"
+                    >
+                      {deletingMovements
+                        ? 'Menghapus...'
+                        : `Ya, Hapus (${selectedMovementIds.length})`}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={deletingMovements}
+                      onClick={() => setConfirmDeleteMovements(false)}
+                      className="h-8 text-xs"
+                    >
+                      Batal
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setConfirmDeleteMovements(true)}
+                    className="h-8 text-xs border-[#FECACA] text-[#991B1B] hover:bg-[#FEF2F2]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus Terpilih ({selectedMovementIds.length})
+                  </Button>
+                ))}
+            </div>
+          )}
         </CardHeader>
-        <CardContent>
-          {movements.length === 0 ? (
+        <CardContent className="space-y-3">
+          {ledgerNotice && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-3.5 py-2.5 text-xs text-[#166534]">
+              <span>{ledgerNotice}</span>
+              <button
+                type="button"
+                onClick={() => setLedgerNotice(null)}
+                className="underline shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
+          {visibleMovements.length === 0 ? (
             <p className="text-sm text-[#6B6B68]">Belum ada mutasi stok.</p>
           ) : (
             <div className="space-y-2">
-              {movements.slice(0, 25).map((m) => {
+              {visibleMovements.map((m) => {
                 const delta = Number(m.qtyDeltaBase);
+                const isSelected = selectedMovementIds.includes(m.id);
                 return (
-                  <div
+                  <label
                     key={m.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] px-4 py-3 text-xs"
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'border-[#111111] bg-[#F5F5F4]'
+                        : 'border-[#EAEAE8] bg-[#FAFAF9] hover:bg-[#F5F5F4]/60'
+                    }`}
                   >
-                    <div>
-                      <p className="font-semibold text-[#111111]">
-                        {m.productName}{' '}
-                        <span className="font-normal text-[#6B6B68]">
-                          ({m.movementType})
-                        </span>
-                      </p>
-                      <p className="text-[#6B6B68] mt-0.5">
-                        {m.reason || '-'} • {formatWibDateTime(m.createdAt)}
-                      </p>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleMovementSelect(m.id)}
+                        aria-label={`Pilih mutasi ${m.productName}`}
+                        className="h-4 w-4 accent-[#111111] shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#111111]">
+                          {m.productName}{' '}
+                          <span className="font-normal text-[#6B6B68]">
+                            ({m.movementType})
+                          </span>
+                        </p>
+                        <p className="text-[#6B6B68] mt-0.5">
+                          {m.reason || '-'} • {formatWibDateTime(m.createdAt)}
+                        </p>
+                      </div>
                     </div>
                     <div className="text-right tabular-nums">
                       <p
@@ -431,7 +584,7 @@ export default function OwnerStockPage() {
                         {m.unitCode}
                       </p>
                     </div>
-                  </div>
+                  </label>
                 );
               })}
             </div>
