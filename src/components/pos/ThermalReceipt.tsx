@@ -233,6 +233,16 @@ export function ThermalReceiptPaper({
         )}
       </div>
 
+      {/* Notes */}
+      {receipt.notes && receipt.notes.trim() !== '' && (
+        <div className="py-2 border-b border-dashed border-[#D4D4D0] text-[10px]">
+          <span className="text-[#555552]">Catatan: </span>
+          <span className="font-medium text-[#111111] break-words">
+            {receipt.notes.trim()}
+          </span>
+        </div>
+      )}
+
       {/* Footer */}
       <div className="pt-2.5 text-center text-[10px] text-[#555552] space-y-1">
         <p>{receipt.store.footerMessage}</p>
