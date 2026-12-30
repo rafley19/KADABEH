@@ -21,6 +21,7 @@ import {
   receiptSettings,
   transactionIssueReports,
   transactionRevisions,
+  users,
 } from '@drizzle/schema';
 import type { ActiveAuthContext } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
@@ -151,62 +152,111 @@ async function ensureOperationalSessionForOrder(
     targetBranchId = b.id;
   }
 
-  // Find active PIC for Owner (or any active PIC on the branch)
-  let ownerPic = session.authenticatorUserId
-    ? (
-        await db
-          .select()
-          .from(employeeProfiles)
-          .where(
-            and(
-              eq(employeeProfiles.userId, session.authenticatorUserId),
-              eq(employeeProfiles.branchId, targetBranchId),
-              eq(employeeProfiles.isActive, true)
-            )
-          )
-          .limit(1)
-      )[0]
-    : undefined;
+  // Owner full direct POS: ALWAYS use the logged-in Owner's own PIC profile across all branches
+  let ownerPic: (typeof employeeProfiles.$inferSelect) | undefined;
 
-  if (!ownerPic) {
-    const [fallbackPic] = await db
+  if (session.authenticatorUserId) {
+    const [existingOwnerPic] = await db
       .select()
       .from(employeeProfiles)
-      .where(
-        and(
-          eq(employeeProfiles.branchId, targetBranchId),
-          eq(employeeProfiles.isActive, true)
-        )
-      )
+      .where(eq(employeeProfiles.userId, session.authenticatorUserId))
+      .orderBy(asc(employeeProfiles.createdAt))
       .limit(1);
-    ownerPic = fallbackPic;
+
+    if (existingOwnerPic) {
+      if (!existingOwnerPic.isActive || existingOwnerPic.archivedAt) {
+        const [reactivated] = await db
+          .update(employeeProfiles)
+          .set({ isActive: true, archivedAt: null, updatedAt: new Date() })
+          .where(eq(employeeProfiles.id, existingOwnerPic.id))
+          .returning();
+        ownerPic = reactivated ?? existingOwnerPic;
+      } else {
+        ownerPic = existingOwnerPic;
+      }
+    } else {
+      const [ownerUser] = await db
+        .select({ fullName: users.fullName })
+        .from(users)
+        .where(eq(users.id, session.authenticatorUserId))
+        .limit(1);
+      const displayName = `${ownerUser?.fullName || session.authenticatorName || 'Owner'} (Owner)`;
+      const [createdOwnerPic] = await db
+        .insert(employeeProfiles)
+        .values({
+          userId: session.authenticatorUserId,
+          branchId: targetBranchId,
+          displayName,
+          phone: '',
+          notes: 'Akses Default Owner (Semua Cabang)',
+          isActive: true,
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      if (createdOwnerPic) {
+        ownerPic = createdOwnerPic;
+      } else {
+        const [retryOwnerPic] = await db
+          .select()
+          .from(employeeProfiles)
+          .where(eq(employeeProfiles.userId, session.authenticatorUserId))
+          .limit(1);
+        ownerPic = retryOwnerPic;
+      }
+    }
+  }
+
+  if (!ownerPic) {
+    const [anyOwnerPic] = await db
+      .select({ profile: employeeProfiles })
+      .from(employeeProfiles)
+      .innerJoin(users, eq(employeeProfiles.userId, users.id))
+      .where(and(eq(users.role, 'owner'), eq(users.isActive, true)))
+      .orderBy(asc(employeeProfiles.createdAt))
+      .limit(1);
+    ownerPic = anyOwnerPic?.profile;
   }
 
   if (!ownerPic) {
     throw new ValidationError(
-      'Belum ada PIC aktif pada cabang ini untuk mencatat transaksi kasir.'
+      'Profil PIC Owner tidak ditemukan untuk mencatat transaksi kasir.'
     );
   }
 
-  // Reuse an existing open owner_direct session for today if available
+  // Reuse an existing open owner_direct session for this Owner on the target branch
   const [existingOpen] = await db
     .select()
     .from(cashierSessions)
     .where(
-      and(
-        eq(cashierSessions.branchId, targetBranchId),
-        eq(cashierSessions.authMethod, 'owner_direct'),
-        eq(cashierSessions.status, 'open')
-      )
+      session.authenticatorUserId
+        ? and(
+            eq(cashierSessions.branchId, targetBranchId),
+            eq(cashierSessions.authMethod, 'owner_direct'),
+            eq(cashierSessions.authenticatorUserId, session.authenticatorUserId),
+            eq(cashierSessions.status, 'open')
+          )
+        : and(
+            eq(cashierSessions.branchId, targetBranchId),
+            eq(cashierSessions.authMethod, 'owner_direct'),
+            eq(cashierSessions.status, 'open')
+          )
     )
     .orderBy(desc(cashierSessions.startedAt))
     .limit(1);
 
   if (existingOpen) {
+    // Ensure existing open owner_direct session strictly uses Owner's PIC (auto-heal legacy employee fallback)
+    if (existingOpen.currentPicEmployeeId !== ownerPic.id) {
+      await db
+        .update(cashierSessions)
+        .set({ currentPicEmployeeId: ownerPic.id, updatedAt: new Date() })
+        .where(eq(cashierSessions.id, existingOpen.id));
+    }
     return {
       branchId: targetBranchId,
       cashierSessionId: existingOpen.id,
-      picEmployeeId: existingOpen.currentPicEmployeeId,
+      picEmployeeId: ownerPic.id,
       authenticatorUserId: session.authenticatorUserId,
     };
   }

@@ -14,6 +14,7 @@ import {
 } from '@drizzle/schema';
 import { getDb } from '@/lib/db';
 import { ensureDatabaseBootstrapped } from '@/lib/db/bootstrap';
+import { buildXlsxWorkbook, type XlsxSheet } from '@/lib/export/xlsx-builder';
 import { NotFoundError, ValidationError } from '@/lib/utils/errors';
 import { logAudit } from './audit.service';
 
@@ -273,6 +274,344 @@ export function buildFinancialReportCsv(report: FinancialReportData): string {
   return lines.join('\r\n');
 }
 
+function paymentMethodDisplay(method: string): string {
+  if (method === 'bank_transfer') return 'Transfer Bank';
+  if (method === 'qris') return 'QRIS';
+  return 'Tunai';
+}
+
+export function buildFinancialReportXlsx(report: FinancialReportData): Buffer {
+  const periodLabel = `${report.range.from} s/d ${report.range.to}`;
+  const toNum = (v: string | number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  // Sheet 1: Ringkasan Keuangan
+  const summarySheet: XlsxSheet = {
+    name: 'Ringkasan Keuangan',
+    colWidths: [24, 18, 20, 18, 20, 20, 20, 24, 20],
+    rows: [
+      [
+        {
+          value: 'LAPORAN KEUANGAN — KANDANG AYAM BABEH',
+          style: 'title',
+        },
+      ],
+      [
+        {
+          value: `Periode: ${periodLabel} (WIB) • Hanya Transaksi Final Aktif`,
+          style: 'subtitle',
+        },
+      ],
+      [],
+      [
+        { value: 'Periode', style: 'header' },
+        { value: 'Jumlah Transaksi', style: 'header' },
+        { value: 'Penjualan Kotor', style: 'header' },
+        { value: 'Total Diskon', style: 'header' },
+        { value: 'Omzet Bersih', style: 'header' },
+        { value: 'Total HPP (COGS)', style: 'header' },
+        { value: 'Laba Kotor', style: 'header' },
+        { value: 'Pengeluaran Operasional', style: 'header' },
+        { value: 'Laba Bersih', style: 'header' },
+      ],
+      [
+        { value: periodLabel, style: 'text' },
+        { value: report.summary.orderCount, type: 'number', style: 'int' },
+        {
+          value: toNum(report.summary.grossSalesIdr),
+          type: 'number',
+          style: 'currency',
+        },
+        {
+          value: toNum(report.summary.discountTotalIdr),
+          type: 'number',
+          style: 'currency',
+        },
+        {
+          value: toNum(report.summary.netRevenueIdr),
+          type: 'number',
+          style: 'currency',
+        },
+        {
+          value: toNum(report.summary.cogsIdr),
+          type: 'number',
+          style: 'currency',
+        },
+        {
+          value: toNum(report.summary.grossProfitIdr),
+          type: 'number',
+          style: 'currency',
+        },
+        {
+          value: toNum(report.summary.expensesIdr),
+          type: 'number',
+          style: 'currency',
+        },
+        {
+          value: toNum(report.summary.netProfitIdr),
+          type: 'number',
+          style: 'total_currency',
+        },
+      ],
+      [],
+      [
+        { value: 'Komponen Laporan Laba Rugi', style: 'header' },
+        { value: 'Nominal / Jumlah', style: 'header' },
+      ],
+      [
+        { value: 'Jumlah Transaksi Final', style: 'text' },
+        { value: report.summary.orderCount, type: 'number', style: 'int' },
+      ],
+      [
+        { value: 'Penjualan Kotor', style: 'text' },
+        {
+          value: toNum(report.summary.grossSalesIdr),
+          type: 'number',
+          style: 'currency',
+        },
+      ],
+      [
+        { value: 'Total Diskon', style: 'text' },
+        {
+          value: toNum(report.summary.discountTotalIdr),
+          type: 'number',
+          style: 'currency',
+        },
+      ],
+      [
+        { value: 'Omzet Bersih', style: 'text' },
+        {
+          value: toNum(report.summary.netRevenueIdr),
+          type: 'number',
+          style: 'currency',
+        },
+      ],
+      [
+        { value: 'Total HPP (COGS)', style: 'text' },
+        {
+          value: toNum(report.summary.cogsIdr),
+          type: 'number',
+          style: 'currency',
+        },
+      ],
+      [
+        { value: 'Laba Kotor', style: 'text' },
+        {
+          value: toNum(report.summary.grossProfitIdr),
+          type: 'number',
+          style: 'currency',
+        },
+      ],
+      [
+        { value: 'Pengeluaran Operasional', style: 'text' },
+        {
+          value: toNum(report.summary.expensesIdr),
+          type: 'number',
+          style: 'currency',
+        },
+      ],
+      [
+        { value: 'Laba Bersih', style: 'total_text' },
+        {
+          value: toNum(report.summary.netProfitIdr),
+          type: 'number',
+          style: 'total_currency',
+        },
+      ],
+    ],
+  };
+
+  // Sheet 2: Metode Pembayaran
+  const payTotalCount = report.paymentBreakdown.reduce(
+    (s, p) => s + p.count,
+    0
+  );
+  const payTotalAmount = report.paymentBreakdown.reduce(
+    (s, p) => s + toNum(p.totalIdr),
+    0
+  );
+  const paymentSheet: XlsxSheet = {
+    name: 'Metode Pembayaran',
+    colWidths: [8, 26, 20, 24],
+    rows: [
+      [
+        {
+          value: 'RINGKASAN PER METODE PEMBAYARAN',
+          style: 'title',
+        },
+      ],
+      [{ value: `Periode: ${periodLabel} (WIB)`, style: 'subtitle' }],
+      [],
+      [
+        { value: 'No', style: 'header' },
+        { value: 'Metode Pembayaran', style: 'header' },
+        { value: 'Jumlah Transaksi', style: 'header' },
+        { value: 'Total Nominal (Rp)', style: 'header' },
+      ],
+      ...(report.paymentBreakdown.length === 0
+        ? [
+            [
+              { value: '-', style: 'text' as const },
+              {
+                value: 'Belum ada penjualan pada periode ini',
+                style: 'text' as const,
+              },
+              { value: 0, type: 'number' as const, style: 'int' as const },
+              { value: 0, type: 'number' as const, style: 'currency' as const },
+            ],
+          ]
+        : report.paymentBreakdown.map((p, idx) => [
+            { value: idx + 1, type: 'number' as const, style: 'int' as const },
+            { value: paymentMethodDisplay(p.method), style: 'text' as const },
+            { value: p.count, type: 'number' as const, style: 'int' as const },
+            {
+              value: toNum(p.totalIdr),
+              type: 'number' as const,
+              style: 'currency' as const,
+            },
+          ])),
+      [
+        { value: '', style: 'total_text' },
+        { value: 'TOTAL', style: 'total_text' },
+        { value: payTotalCount, type: 'number', style: 'total_int' },
+        { value: payTotalAmount, type: 'number', style: 'total_currency' },
+      ],
+    ],
+  };
+
+  // Sheet 3: Performa Kasir / PIC
+  const picTotalOrders = report.picPerformance.reduce(
+    (s, p) => s + p.orderCount,
+    0
+  );
+  const picTotalRevenue = report.picPerformance.reduce(
+    (s, p) => s + toNum(p.revenueIdr),
+    0
+  );
+  const picSheet: XlsxSheet = {
+    name: 'Performa Kasir PIC',
+    colWidths: [8, 30, 20, 24],
+    rows: [
+      [{ value: 'PERFORMA KASIR / PIC', style: 'title' }],
+      [{ value: `Periode: ${periodLabel} (WIB)`, style: 'subtitle' }],
+      [],
+      [
+        { value: 'No', style: 'header' },
+        { value: 'Nama Kasir / PIC', style: 'header' },
+        { value: 'Jumlah Transaksi', style: 'header' },
+        { value: 'Total Omzet (Rp)', style: 'header' },
+      ],
+      ...(report.picPerformance.length === 0
+        ? [
+            [
+              { value: '-', style: 'text' as const },
+              { value: 'Belum ada data PIC pada periode ini', style: 'text' as const },
+              { value: 0, type: 'number' as const, style: 'int' as const },
+              { value: 0, type: 'number' as const, style: 'currency' as const },
+            ],
+          ]
+        : report.picPerformance.map((p, idx) => [
+            { value: idx + 1, type: 'number' as const, style: 'int' as const },
+            { value: p.picName, style: 'text' as const },
+            {
+              value: p.orderCount,
+              type: 'number' as const,
+              style: 'int' as const,
+            },
+            {
+              value: toNum(p.revenueIdr),
+              type: 'number' as const,
+              style: 'currency' as const,
+            },
+          ])),
+      [
+        { value: '', style: 'total_text' },
+        { value: 'TOTAL', style: 'total_text' },
+        { value: picTotalOrders, type: 'number', style: 'total_int' },
+        { value: picTotalRevenue, type: 'number', style: 'total_currency' },
+      ],
+    ],
+  };
+
+  // Sheet 4: Produk Terlaris
+  const prodTotalRev = report.topProducts.reduce(
+    (s, p) => s + toNum(p.revenueIdr),
+    0
+  );
+  const prodTotalProfit = report.topProducts.reduce(
+    (s, p) => s + toNum(p.profitIdr),
+    0
+  );
+  const productsSheet: XlsxSheet = {
+    name: 'Produk Terlaris',
+    colWidths: [8, 32, 12, 16, 22, 22],
+    rows: [
+      [{ value: 'PRODUK TERLARIS', style: 'title' }],
+      [{ value: `Periode: ${periodLabel} (WIB)`, style: 'subtitle' }],
+      [],
+      [
+        { value: 'No', style: 'header' },
+        { value: 'Nama Produk', style: 'header' },
+        { value: 'Satuan', style: 'header' },
+        { value: 'Qty Terjual', style: 'header' },
+        { value: 'Omzet (Rp)', style: 'header' },
+        { value: 'Laba Kotor (Rp)', style: 'header' },
+      ],
+      ...(report.topProducts.length === 0
+        ? [
+            [
+              { value: '-', style: 'text' as const },
+              {
+                value: 'Belum ada produk terjual pada periode ini',
+                style: 'text' as const,
+              },
+              { value: '-', style: 'text' as const },
+              { value: 0, type: 'number' as const, style: 'decimal' as const },
+              { value: 0, type: 'number' as const, style: 'currency' as const },
+              { value: 0, type: 'number' as const, style: 'currency' as const },
+            ],
+          ]
+        : report.topProducts.map((p, idx) => [
+            { value: idx + 1, type: 'number' as const, style: 'int' as const },
+            { value: p.productName, style: 'text' as const },
+            { value: p.unitCode, style: 'text' as const },
+            {
+              value: toNum(p.qtySold),
+              type: 'number' as const,
+              style: 'decimal' as const,
+            },
+            {
+              value: toNum(p.revenueIdr),
+              type: 'number' as const,
+              style: 'currency' as const,
+            },
+            {
+              value: toNum(p.profitIdr),
+              type: 'number' as const,
+              style: 'currency' as const,
+            },
+          ])),
+      [
+        { value: '', style: 'total_text' },
+        { value: 'TOTAL', style: 'total_text' },
+        { value: '', style: 'total_text' },
+        { value: '', style: 'total_text' },
+        { value: prodTotalRev, type: 'number', style: 'total_currency' },
+        { value: prodTotalProfit, type: 'number', style: 'total_currency' },
+      ],
+    ],
+  };
+
+  return buildXlsxWorkbook([
+    summarySheet,
+    paymentSheet,
+    picSheet,
+    productsSheet,
+  ]);
+}
+
 // ============================================================================
 // CASH CLOSING (PENUTUPAN KAS)
 // ============================================================================
@@ -523,4 +862,54 @@ export async function recordCashClosing(input: {
   });
 
   return created;
+}
+
+export async function deleteCashClosings(input: {
+  closingIds: string[];
+  actorUserId: string | null;
+  ipAddress: string;
+}): Promise<{ deletedCount: number }> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const uniqueIds = Array.from(new Set(input.closingIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new ValidationError(
+      'Pilih minimal 1 riwayat penutupan kas untuk dihapus.'
+    );
+  }
+
+  const deletedRows = await db.transaction(async (tx) => {
+    const rows = await tx
+      .delete(cashClosings)
+      .where(inArray(cashClosings.id, uniqueIds))
+      .returning({
+        id: cashClosings.id,
+        branchId: cashClosings.branchId,
+      });
+
+    if (rows.length === 0) {
+      throw new NotFoundError('Riwayat penutupan kas tidak ditemukan.');
+    }
+
+    await logAudit(
+      {
+        branchId: rows[0].branchId,
+        actorUserId: input.actorUserId,
+        action: 'CASH_CLOSINGS_DELETED',
+        entityType: 'cash_closing',
+        entityId: rows[0].id,
+        afterJson: {
+          deletedCount: rows.length,
+          deletedIds: rows.map((r) => r.id),
+        },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+
+    return rows;
+  });
+
+  return { deletedCount: deletedRows.length };
 }
