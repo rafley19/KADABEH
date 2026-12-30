@@ -4,6 +4,7 @@ import { requireOwnerFull } from '@/lib/permissions/rbac';
 import { handleApiError, okResponse } from '@/lib/utils/api-response';
 import {
   adjustInventoryStock,
+  deleteInventoryMovements,
   getInventoryOverviewForOwner,
 } from '@/server/services/inventory.service';
 
@@ -23,6 +24,13 @@ const adjustSchema = z.object({
     .regex(/^(\d+(\.\d{1,4})?)?$/)
     .optional(),
   reason: z.string().trim().min(3, 'Alasan penyesuaian minimal 3 karakter.').max(250),
+});
+
+const deleteMovementsSchema = z.object({
+  ids: z
+    .array(z.string().uuid('ID catatan mutasi tidak valid.'))
+    .min(1, 'Pilih minimal 1 catatan mutasi stok untuk dihapus.'),
+  branchId: z.string().uuid().optional().nullable(),
 });
 
 export async function GET(request: Request) {
@@ -48,6 +56,22 @@ export async function POST(request: Request) {
       ipAddress: getClientIp(request),
     });
     return okResponse(result, 201);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const owner = await requireOwnerFull();
+    const body = deleteMovementsSchema.parse(await request.json());
+    const result = await deleteInventoryMovements({
+      movementIds: body.ids,
+      branchId: body.branchId || undefined,
+      actorUserId: owner.authenticatorUserId,
+      ipAddress: getClientIp(request),
+    });
+    return okResponse(result);
   } catch (err) {
     return handleApiError(err);
   }

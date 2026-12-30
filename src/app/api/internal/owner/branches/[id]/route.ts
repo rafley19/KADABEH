@@ -7,8 +7,18 @@ import { updateBranchConfig } from '@/server/services/management.service';
 export const dynamic = 'force-dynamic';
 
 const patchBranchSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2, 'Kode cabang minimal 2 karakter.')
+    .max(20, 'Kode cabang maksimal 20 karakter.')
+    .regex(
+      /^[A-Za-z0-9_-]+$/,
+      'Kode cabang hanya boleh huruf, angka, tanda hubung (-), atau garis bawah (_).'
+    )
+    .optional(),
   name: z.string().trim().min(2).max(100).optional(),
-  address: z.string().trim().min(3).max(300).optional(),
+  address: z.string().trim().min(1).max(300).optional(),
   phone: z.string().max(40).optional(),
   latitude: z.string().trim().optional(),
   longitude: z.string().trim().optional(),

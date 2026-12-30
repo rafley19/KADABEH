@@ -43,7 +43,11 @@ export async function GET() {
   try {
     const session = await requireActiveCashierSession();
     const orders = await listTodayOrdersForCashier(session.branchId!);
-    return okResponse({ branchId: session.branchId, orders });
+    return okResponse({
+      branchId: session.branchId,
+      branchName: session.branchName || 'Cabang Aktif',
+      orders,
+    });
   } catch (err) {
     return handleApiError(err);
   }

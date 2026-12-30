@@ -3,6 +3,7 @@ import { getClientIp } from '@/lib/auth/rate-limit';
 import { requireOwnerFull } from '@/lib/permissions/rbac';
 import { handleApiError, okResponse } from '@/lib/utils/api-response';
 import {
+  deletePriceHistoryEntries,
   listPriceHistoryForOwner,
   listProductsForOwner,
   updateProductSalePrice,
@@ -25,6 +26,12 @@ const updatePriceSchema = z.object({
 
 const updateMarkupSchema = z.object({
   percent: z.number().min(0).max(100),
+});
+
+const deleteHistorySchema = z.object({
+  ids: z
+    .array(z.string().uuid('ID riwayat harga tidak valid.'))
+    .min(1, 'Pilih minimal 1 riwayat harga untuk dihapus.'),
 });
 
 export async function GET(request: Request) {
@@ -99,6 +106,21 @@ export async function PATCH(request: Request) {
     const body = updateMarkupSchema.parse(await request.json());
     const res = await updateRetailMarkupPercent({
       percent: body.percent,
+      actorUserId: owner.authenticatorUserId,
+      ipAddress: getClientIp(request),
+    });
+    return okResponse(res);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const owner = await requireOwnerFull();
+    const body = deleteHistorySchema.parse(await request.json());
+    const res = await deletePriceHistoryEntries({
+      priceIds: body.ids,
       actorUserId: owner.authenticatorUserId,
       ipAddress: getClientIp(request),
     });

@@ -16,15 +16,15 @@ const deleteOrdersSchema = z.object({
 
 export async function GET(request: Request) {
   try {
-    await requireOwnerFull();
+    const owner = await requireOwnerFull();
     const url = new URL(request.url);
-    const branchId = url.searchParams.get('branchId');
+    const branchId = url.searchParams.get('branchId') || owner.branchId;
     const paymentStatus = url.searchParams.get('paymentStatus');
     const orders = await listOrdersForOwner({
       branchId: branchId || null,
       paymentStatus: paymentStatus || null,
     });
-    return okResponse({ orders });
+    return okResponse({ branchId: branchId || null, orders });
   } catch (err) {
     return handleApiError(err);
   }
