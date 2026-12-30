@@ -14,9 +14,9 @@ function getSampleOrderNumber(): string {
     })
       .format(new Date())
       .slice(-2);
-    return `KAB${yy}0001`;
+    return `KAB${yy}0001A`;
   } catch {
-    return 'KAB270001';
+    return 'KAB270001A';
   }
 }
 
