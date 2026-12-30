@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
@@ -587,9 +587,13 @@ export async function reportAndReviseOrder(
   };
 }
 
-export async function listIssueReportsAndAdjustmentsForOwner() {
+export async function listIssueReportsAndAdjustmentsForOwner(options?: {
+  orderQuery?: string;
+}) {
   await ensureDatabaseBootstrapped();
   const db = getDb();
+
+  const cleanQuery = (options?.orderQuery ?? '').trim().replace(/^#+/, '');
 
   const [reports, adjustments, activeOrders] = await Promise.all([
     db
@@ -641,10 +645,19 @@ export async function listIssueReportsAndAdjustmentsForOwner() {
       .from(orders)
       .innerJoin(branches, eq(orders.branchId, branches.id))
       .where(
-        and(eq(orders.isFinalActive, true), eq(orders.orderStatus, 'completed'))
+        cleanQuery
+          ? and(
+              eq(orders.isFinalActive, true),
+              eq(orders.orderStatus, 'completed'),
+              ilike(orders.orderNumber, `%${cleanQuery}%`)
+            )
+          : and(
+              eq(orders.isFinalActive, true),
+              eq(orders.orderStatus, 'completed')
+            )
       )
       .orderBy(desc(orders.createdAt))
-      .limit(40),
+      .limit(50),
   ]);
 
   const relatedOrderIds = Array.from(

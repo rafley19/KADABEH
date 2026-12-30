@@ -591,7 +591,7 @@ export async function listBranchesForOwner() {
 }
 
 export async function createBranch(input: {
-  code: string;
+  code?: string;
   name: string;
   address: string;
   phone?: string;
@@ -606,14 +606,38 @@ export async function createBranch(input: {
   await ensureDatabaseBootstrapped();
   const db = getDb();
 
-  const code = input.code.trim().toUpperCase().replace(/\s+/g, '-');
-  const existing = await db
-    .select({ id: branches.id })
-    .from(branches)
-    .where(eq(branches.code, code))
-    .limit(1);
-  if (existing.length > 0) {
-    throw new ConflictError('BRANCH_CODE_EXISTS', `Kode cabang "${code}" sudah ada.`);
+  let code = (input.code || '').trim().toUpperCase().replace(/\s+/g, '-');
+  if (!code) {
+    const existingAll = await db
+      .select({ code: branches.code })
+      .from(branches);
+    const usedSet = new Set(existingAll.map((b) => b.code.toUpperCase()));
+    let maxKabNum = 0;
+    for (const b of existingAll) {
+      const m = b.code.trim().match(/^KAB-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxKabNum) maxKabNum = n;
+      }
+    }
+    let nextNum = Math.max(maxKabNum, existingAll.length) + 1;
+    code = `KAB-${String(nextNum).padStart(2, '0')}`;
+    while (usedSet.has(code)) {
+      nextNum += 1;
+      code = `KAB-${String(nextNum).padStart(2, '0')}`;
+    }
+  } else {
+    const existing = await db
+      .select({ id: branches.id })
+      .from(branches)
+      .where(eq(branches.code, code))
+      .limit(1);
+    if (existing.length > 0) {
+      throw new ConflictError(
+        'BRANCH_CODE_EXISTS',
+        `Kode cabang "${code}" sudah ada.`
+      );
+    }
   }
 
   const created = await db.transaction(async (tx) => {

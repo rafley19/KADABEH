@@ -734,7 +734,8 @@ export async function createPosOrder(
       paymentStatus = 'waiting_verification';
     }
 
-    // Generate next sequential order number: KAB{YY}{0001} based on Asia/Jakarta (WIB) year
+    // Generate next sequential order number: KAB{YY}{0001}{A..Z} based on Asia/Jakarta (WIB) year
+    // Letter increments every 1000 orders: 1..1000 -> A, 1001..2000 -> B, 2001..3000 -> C, ...
     const now = new Date();
     const wibYear2 = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Jakarta',
@@ -743,7 +744,8 @@ export async function createPosOrder(
       .format(now)
       .slice(-2);
     const orderPrefix = `KAB${wibYear2}`;
-    const orderRegex = `^${orderPrefix}[0-9]+$`;
+    const orderRegex = `^${orderPrefix}[0-9]+[A-Z]*$`;
+    const orderCaptureRegex = `^${orderPrefix}([0-9]+)[A-Z]*$`;
 
     // Serialize per-year sequence generation inside the current transaction
     await tx.execute(
@@ -752,7 +754,7 @@ export async function createPosOrder(
 
     const seqRes = await tx.execute(
       sql`SELECT COALESCE(
-            MAX(CAST(SUBSTRING(order_number FROM 6) AS BIGINT)),
+            MAX(CAST((REGEXP_MATCH(order_number, ${orderCaptureRegex}))[1] AS BIGINT)),
             0
           ) AS max_num
           FROM orders
@@ -762,7 +764,15 @@ export async function createPosOrder(
       (seqRes.rows[0] as { max_num?: string | number } | undefined)?.max_num ??
         0
     );
-    const orderNumber = `${orderPrefix}${String(maxNum + 1).padStart(4, '0')}`;
+    const nextSeq = maxNum + 1;
+    let blockIdx = Math.floor(Math.max(0, nextSeq - 1) / 1000);
+    let blockLetters = '';
+    do {
+      blockLetters = String.fromCharCode(65 + (blockIdx % 26)) + blockLetters;
+      blockIdx = Math.floor(blockIdx / 26) - 1;
+    } while (blockIdx >= 0);
+
+    const orderNumber = `${orderPrefix}${String(nextSeq).padStart(4, '0')}${blockLetters}`;
 
     const [createdOrder] = await tx
       .insert(orders)
