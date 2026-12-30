@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Loader2,
   RotateCcw,
+  Search,
+  X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import { formatRupiah, formatWibDateTime } from '@/lib/money';
@@ -14,6 +16,7 @@ import type { ReceiptSnapshotData } from '@/server/services/order.service';
 import { ReviseOrderModal } from '@/components/pos/ReviseOrderModal';
 import { ReceiptPrintModal } from '@/components/pos/ThermalReceipt';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
   Card,
@@ -61,7 +64,10 @@ export default function OwnerTransactionIssuesPage() {
     RevisableOrder[]
   >([]);
   const [selectedOrderId, setSelectedOrderId] = React.useState('');
+  const [orderSearch, setOrderSearch] = React.useState('');
+  const [searchingOrders, setSearchingOrders] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
+  const initialLoadedRef = React.useRef(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [settlingId, setSettlingId] = React.useState<string | null>(null);
 
@@ -72,21 +78,33 @@ export default function OwnerTransactionIssuesPage() {
   const [receiptModal, setReceiptModal] =
     React.useState<ReceiptSnapshotData | null>(null);
 
-  const loadData = React.useCallback(async () => {
-    setLoading(true);
+  const loadData = React.useCallback(async (searchQuery?: string) => {
+    const isInitial = !initialLoadedRef.current;
+    if (isInitial) {
+      setLoading(true);
+    } else {
+      setSearchingOrders(true);
+    }
     setErrorMsg(null);
     try {
+      const trimmed = (searchQuery ?? '').trim();
+      const url = trimmed
+        ? `/api/internal/owner/issues?q=${encodeURIComponent(trimmed)}`
+        : '/api/internal/owner/issues';
       const res = await apiFetch<{
         reports: IssueReportRow[];
         adjustments: AdjustmentRow[];
         revisableOrders: RevisableOrder[];
-      }>('/api/internal/owner/issues');
+      }>(url);
       setReports(res.reports || []);
       setAdjustments(res.adjustments || []);
-      setRevisableOrders(res.revisableOrders || []);
-      if (res.revisableOrders?.[0]) {
-        setSelectedOrderId((prev) => prev || res.revisableOrders[0].id);
-      }
+      const ordersList = res.revisableOrders || [];
+      setRevisableOrders(ordersList);
+      setSelectedOrderId((prev) => {
+        if (prev && ordersList.some((o) => o.id === prev)) return prev;
+        return ordersList[0]?.id ?? '';
+      });
+      initialLoadedRef.current = true;
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
@@ -95,12 +113,19 @@ export default function OwnerTransactionIssuesPage() {
       );
     } finally {
       setLoading(false);
+      setSearchingOrders(false);
     }
   }, []);
 
   React.useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    const timer = window.setTimeout(
+      () => {
+        void loadData(orderSearch);
+      },
+      initialLoadedRef.current ? 300 : 0
+    );
+    return () => window.clearTimeout(timer);
+  }, [loadData, orderSearch]);
 
   const handleSettle = async (id: string) => {
     setSettlingId(id);
@@ -108,7 +133,7 @@ export default function OwnerTransactionIssuesPage() {
       await apiFetch(`/api/internal/owner/payment-adjustments/${id}/settle`, {
         method: 'POST',
       });
-      await loadData();
+      await loadData(orderSearch);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError
@@ -149,10 +174,38 @@ export default function OwnerTransactionIssuesPage() {
             perhitungan delta stok dan selisih pembayaran otomatis.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          {revisableOrders.length === 0 ? (
+        <CardContent className="space-y-3">
+          <div className="relative">
+            <Search className="h-4 w-4 text-[#9A9A95] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Input
+              value={orderSearch}
+              onChange={(e) => setOrderSearch(e.target.value)}
+              placeholder="Cari kode transaksi (contoh: KAB260005A atau 0005)..."
+              aria-label="Cari kode transaksi untuk revisi"
+              className="pl-10 pr-9 tabular-nums"
+            />
+            {orderSearch && (
+              <button
+                type="button"
+                onClick={() => setOrderSearch('')}
+                aria-label="Hapus pencarian kode transaksi"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9A9A95] hover:text-[#111111]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {searchingOrders ? (
+            <div className="py-2 flex items-center gap-2 text-xs text-[#6B6B68]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Mencari kode transaksi...
+            </div>
+          ) : revisableOrders.length === 0 ? (
             <p className="text-sm text-[#6B6B68]">
-              Belum ada transaksi selesai yang bisa direvisi.
+              {orderSearch.trim()
+                ? `Kode transaksi "${orderSearch.trim()}" tidak ditemukan pada daftar transaksi aktif.`
+                : 'Belum ada transaksi selesai yang bisa direvisi.'}
             </p>
           ) : (
             <div className="flex flex-col sm:flex-row gap-3">
@@ -170,6 +223,7 @@ export default function OwnerTransactionIssuesPage() {
               </select>
               <Button
                 type="button"
+                disabled={!selectedOrderId}
                 onClick={() => {
                   const found = revisableOrders.find(
                     (o) => o.id === selectedOrderId
@@ -328,7 +382,7 @@ export default function OwnerTransactionIssuesPage() {
           onSuccess={(res) => {
             setReviseTarget(null);
             setReceiptModal(res.receipt);
-            void loadData();
+            void loadData(orderSearch);
           }}
         />
       )}
