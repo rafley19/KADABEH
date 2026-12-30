@@ -91,14 +91,17 @@ async function runInitialMigrationIfNeeded(): Promise<void> {
 async function seedDefaultsIfEmpty(): Promise<void> {
   const db = getDb();
 
-  // 1. Seed default branch
-  const existingBranches = await db.select().from(branches).limit(1);
+  // 1. Seed default branch (default code KAB-01, KAB-02, ...)
+  const existingBranches = await db
+    .select()
+    .from(branches)
+    .orderBy(asc(branches.createdAt));
   let primaryBranch = existingBranches[0];
   if (!primaryBranch) {
     const [inserted] = await db
       .insert(branches)
       .values({
-        code: (process.env.BRANCH_CODE || 'CBG-01').trim().toUpperCase(),
+        code: (process.env.BRANCH_CODE || 'KAB-01').trim().toUpperCase(),
         name: (process.env.BRANCH_NAME || 'Cabang Utama').trim(),
         address: (
           process.env.BRANCH_ADDRESS || 'Jl. Contoh No. 123, Jakarta'
@@ -119,6 +122,49 @@ async function seedDefaultsIfEmpty(): Promise<void> {
       })
       .returning();
     primaryBranch = inserted;
+  } else {
+    // Idempotently upgrade legacy default branch codes CBG-01, CBG-02, ... -> KAB-01, KAB-02, ...
+    const usedCodes = new Set(existingBranches.map((b) => b.code.toUpperCase()));
+    const now = new Date();
+    for (const b of existingBranches) {
+      const match = b.code.trim().match(/^CBG-(\d+)$/i);
+      if (!match) continue;
+      const numStr = String(parseInt(match[1], 10) || 1).padStart(2, '0');
+      const nextCode = `KAB-${numStr}`;
+      if (usedCodes.has(nextCode)) continue;
+
+      await db
+        .update(branches)
+        .set({ code: nextCode, updatedAt: now })
+        .where(eq(branches.id, b.id));
+      usedCodes.delete(b.code.toUpperCase());
+      usedCodes.add(nextCode);
+
+      if (b.id === primaryBranch.id) {
+        primaryBranch = { ...primaryBranch, code: nextCode };
+      }
+
+      const branchSessions = await db
+        .select({
+          id: cashierSessions.id,
+          sessionNumber: cashierSessions.sessionNumber,
+        })
+        .from(cashierSessions)
+        .where(eq(cashierSessions.branchId, b.id));
+      const oldPrefix = `SES-${b.code}-`;
+      const newPrefix = `SES-${nextCode}-`;
+      for (const s of branchSessions) {
+        if (s.sessionNumber.startsWith(oldPrefix)) {
+          await db
+            .update(cashierSessions)
+            .set({
+              sessionNumber: newPrefix + s.sessionNumber.slice(oldPrefix.length),
+              updatedAt: now,
+            })
+            .where(eq(cashierSessions.id, s.id));
+        }
+      }
+    }
   }
 
   // 2. Seed / sync primary Owner user + Owner PIN + Owner employee profile
