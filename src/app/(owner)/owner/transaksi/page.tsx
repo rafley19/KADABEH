@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
   AlertCircle,
+  Building2,
   CheckCircle2,
   Eye,
   Loader2,
@@ -37,10 +38,17 @@ interface OwnerOrderRow {
   branchName: string;
   picName: string;
   sessionNumber: string;
+  notes?: string;
   paymentMethod: string;
   proofUrl: string;
   verifiedAt: string | null;
   createdAt: string;
+}
+
+interface BranchOption {
+  id: string;
+  code: string;
+  name: string;
 }
 
 function methodText(m: string): string {
@@ -50,6 +58,8 @@ function methodText(m: string): string {
 }
 
 export default function OwnerTransactionsPage() {
+  const [branches, setBranches] = React.useState<BranchOption[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = React.useState<string>('');
   const [orders, setOrders] = React.useState<OwnerOrderRow[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -73,33 +83,81 @@ export default function OwnerTransactionsPage() {
   const [deletingOrders, setDeletingOrders] = React.useState(false);
   const [actionNotice, setActionNotice] = React.useState<string | null>(null);
 
-  const loadOrders = React.useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const query =
-        filterPayment !== 'all'
-          ? `?paymentStatus=${encodeURIComponent(filterPayment)}`
-          : '';
-      const res = await apiFetch<{ orders: OwnerOrderRow[] }>(
-        `/api/internal/owner/orders${query}`
-      );
-      setOrders(res.orders || []);
-      setSelectedIds([]);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Gagal memuat daftar transaksi.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [filterPayment]);
+  const loadOrders = React.useCallback(
+    async (branchIdOverride?: string) => {
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const targetBranch = branchIdOverride ?? selectedBranchId;
+        const params = new URLSearchParams();
+        if (targetBranch) params.set('branchId', targetBranch);
+        if (filterPayment !== 'all') params.set('paymentStatus', filterPayment);
+        const query = params.toString() ? `?${params.toString()}` : '';
+
+        const [branchRes, res] = await Promise.all([
+          apiFetch<{
+            activeBranchId: string | null;
+            branches: BranchOption[];
+          }>('/api/internal/owner/active-branch'),
+          apiFetch<{ branchId: string | null; orders: OwnerOrderRow[] }>(
+            `/api/internal/owner/orders${query}`
+          ),
+        ]);
+        if (branchRes.branches) {
+          setBranches(branchRes.branches);
+        }
+        const resolvedBranch =
+          targetBranch || res.branchId || branchRes.activeBranchId || '';
+        if (!targetBranch && resolvedBranch) {
+          setSelectedBranchId(resolvedBranch);
+        }
+        setOrders(res.orders || []);
+        setSelectedIds([]);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Gagal memuat daftar transaksi.'
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [filterPayment, selectedBranchId]
+  );
 
   React.useEffect(() => {
     void loadOrders();
   }, [loadOrders]);
+
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ branchId?: string }>).detail;
+      if (detail?.branchId) {
+        setSelectedBranchId(detail.branchId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, []);
+
+  const handleSelectBranch = async (nextBranchId: string) => {
+    setSelectedBranchId(nextBranchId);
+    try {
+      await apiFetch('/api/internal/owner/active-branch', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: nextBranchId }),
+      });
+      window.dispatchEvent(
+        new CustomEvent('owner-branch-changed', {
+          detail: { branchId: nextBranchId },
+        })
+      );
+    } catch {
+      // Tetap muat transaksi cabang yang dipilih di halaman ini
+    }
+  };
 
   const handleVerifyTransfer = async (orderId: string) => {
     setVerifyingId(orderId);
@@ -145,7 +203,8 @@ export default function OwnerTransactionsPage() {
       (o) =>
         o.orderNumber.toLowerCase().includes(q) ||
         o.picName.toLowerCase().includes(q) ||
-        o.branchName.toLowerCase().includes(q)
+        o.branchName.toLowerCase().includes(q) ||
+        (o.notes || '').toLowerCase().includes(q)
     );
   }, [orders, search]);
 
@@ -232,19 +291,38 @@ export default function OwnerTransactionsPage() {
           </h1>
         </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() =>
-            setReceiptModal({
-              data: DUMMY_RECEIPT_PREVIEW,
-              isReprint: false,
-            })
-          }
-        >
-          <Printer className="h-4 w-4" />
-          Uji Template Struk (58/80mm)
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {branches.length > 0 && (
+            <div className="flex items-center gap-2 rounded-full border border-[#EAEAE8] bg-white px-3.5 py-2">
+              <Building2 className="h-4 w-4 text-[#6B6B68] shrink-0" />
+              <select
+                value={selectedBranchId}
+                onChange={(e) => void handleSelectBranch(e.target.value)}
+                aria-label="Pilih cabang transaksi"
+                className="bg-transparent text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() =>
+              setReceiptModal({
+                data: DUMMY_RECEIPT_PREVIEW,
+                isReprint: false,
+              })
+            }
+          >
+            <Printer className="h-4 w-4" />
+            Uji Template Struk (58/80mm)
+          </Button>
+        </div>
       </div>
 
       {/* Summary Strip */}
@@ -276,7 +354,7 @@ export default function OwnerTransactionsPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nomor struk, PIC kasir, atau cabang..."
+            placeholder="Cari nomor struk, PIC kasir, cabang, atau catatan..."
             className="pl-10"
           />
         </div>
@@ -409,6 +487,11 @@ export default function OwnerTransactionsPage() {
                           <p className="text-[11px] text-[#6B6B68]">
                             {formatWibDateTime(ord.createdAt)}
                           </p>
+                          {ord.notes && ord.notes.trim() !== '' && (
+                            <p className="mt-1 text-[11px] text-[#444441] bg-[#F5F5F4] border border-[#EAEAE8] rounded-lg px-2 py-0.5 inline-block max-w-[240px] break-words">
+                              Catatan: {ord.notes.trim()}
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 pr-3">
                           <p className="font-medium text-[#111111]">
