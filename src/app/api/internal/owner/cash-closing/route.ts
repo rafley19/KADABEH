@@ -3,6 +3,7 @@ import { getClientIp } from '@/lib/auth/rate-limit';
 import { requireOwnerFull } from '@/lib/permissions/rbac';
 import { handleApiError, okResponse } from '@/lib/utils/api-response';
 import {
+  deleteCashClosings,
   getCashClosingPreviewAndHistory,
   recordCashClosing,
 } from '@/server/services/reports.service';
@@ -17,6 +18,12 @@ const createClosingSchema = z.object({
     .trim()
     .regex(/^\d+(\.\d{1,2})?$/, 'Nominal kas fisik tidak valid.'),
   notes: z.string().max(300).optional(),
+});
+
+const deleteClosingsSchema = z.object({
+  ids: z
+    .array(z.string().uuid('ID riwayat penutupan kas tidak valid.'))
+    .min(1, 'Pilih minimal 1 riwayat penutupan kas untuk dihapus.'),
 });
 
 export async function GET(request: Request) {
@@ -43,6 +50,21 @@ export async function POST(request: Request) {
       ipAddress: getClientIp(request),
     });
     return okResponse(created, 201);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const owner = await requireOwnerFull();
+    const body = deleteClosingsSchema.parse(await request.json());
+    const result = await deleteCashClosings({
+      closingIds: body.ids,
+      actorUserId: owner.authenticatorUserId,
+      ipAddress: getClientIp(request),
+    });
+    return okResponse(result);
   } catch (err) {
     return handleApiError(err);
   }
