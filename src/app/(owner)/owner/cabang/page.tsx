@@ -193,10 +193,11 @@ export default function OwnerBranchesPage() {
     try {
       const targetCode = editCode.trim().toUpperCase();
       const updated = await apiFetch<{ code?: string; name?: string }>(
-        `/api/internal/owner/branches/${editTarget.id}`,
+        '/api/internal/owner/branches',
         {
           method: 'PATCH',
           body: JSON.stringify({
+            branchId: editTarget.id,
             code: targetCode,
             name: editName.trim(),
             address: editAddress.trim(),
@@ -254,6 +255,25 @@ export default function OwnerBranchesPage() {
     }
   };
 
+  const nextDefaultBranchCode = React.useMemo(() => {
+    const usedSet = new Set(branches.map((b) => b.code.toUpperCase()));
+    let maxKabNum = 0;
+    for (const b of branches) {
+      const m = b.code.trim().match(/^KAB-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxKabNum) maxKabNum = n;
+      }
+    }
+    let nextNum = Math.max(maxKabNum, branches.length) + 1;
+    let candidate = `KAB-${String(nextNum).padStart(2, '0')}`;
+    while (usedSet.has(candidate)) {
+      nextNum += 1;
+      candidate = `KAB-${String(nextNum).padStart(2, '0')}`;
+    }
+    return candidate;
+  }, [branches]);
+
   const handleCreateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingCreate) return;
@@ -263,7 +283,7 @@ export default function OwnerBranchesPage() {
       await apiFetch('/api/internal/owner/branches', {
         method: 'POST',
         body: JSON.stringify({
-          code: cCode.trim().toUpperCase(),
+          code: cCode.trim().toUpperCase() || undefined,
           name: cName.trim(),
           address: cAddress.trim(),
           latitude: cLat.trim(),
@@ -305,7 +325,13 @@ export default function OwnerBranchesPage() {
             PIN bersama karyawan per cabang.
           </p>
         </div>
-        <Button type="button" onClick={() => setCreateOpen(true)}>
+        <Button
+          type="button"
+          onClick={() => {
+            setCCode(nextDefaultBranchCode);
+            setCreateOpen(true);
+          }}
+        >
           <Plus className="h-4 w-4" />
           Tambah Cabang
         </Button>
@@ -775,9 +801,16 @@ export default function OwnerBranchesPage() {
               <div className="grid grid-cols-3 gap-2">
                 <Input
                   value={cCode}
-                  onChange={(e) => setCCode(e.target.value.toUpperCase())}
-                  placeholder="CBG-02"
-                  required
+                  onChange={(e) =>
+                    setCCode(
+                      e.target.value
+                        .toUpperCase()
+                        .replace(/[^A-Z0-9_-]/g, '')
+                        .slice(0, 20)
+                    )
+                  }
+                  placeholder={nextDefaultBranchCode}
+                  className="font-mono uppercase"
                 />
                 <Input
                   value={cName}
