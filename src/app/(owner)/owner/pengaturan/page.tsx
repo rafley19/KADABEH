@@ -784,18 +784,6 @@ export default function OwnerSettingsPage() {
           </form>
         </CardContent>
       </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Standar Sistem Aktif</CardTitle>
-        </CardHeader>
-        <CardContent className="text-xs text-[#6B6B68] space-y-1.5">
-          <p>• Zona Waktu: <strong>Asia/Jakarta (WIB)</strong></p>
-          <p>• Mata Uang: <strong>Rupiah (IDR)</strong> dengan aritmetika desimal presisi</p>
-          <p>• Batas Revisi Transaksi Karyawan: <strong>24 Jam</strong> sejak transaksi dibuat</p>
-          <p>• Mode Operasional: <strong>Aplikasi Mandiri</strong> (tanpa Omnichannel / WhatsApp API / Payment Gateway)</p>
-        </CardContent>
-      </Card>
     </div>
   );
 }

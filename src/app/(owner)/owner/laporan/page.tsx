@@ -87,7 +87,7 @@ export default function OwnerReportsPage() {
         <Button asChild variant="outline">
           <a href={exportUrl} download>
             <Download className="h-4 w-4" />
-            Export CSV (Excel)
+            Export Excel (.xlsx)
           </a>
         </Button>
       </div>

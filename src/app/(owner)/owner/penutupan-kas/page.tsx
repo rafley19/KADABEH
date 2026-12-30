@@ -7,6 +7,7 @@ import {
   Check,
   ClipboardList,
   Loader2,
+  Trash2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import {
@@ -71,6 +72,14 @@ export default function OwnerCashClosingPage() {
   const [notes, setNotes] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
 
+  // Multiple select delete for cash closing history
+  const [selectedHistoryIds, setSelectedHistoryIds] = React.useState<string[]>(
+    []
+  );
+  const [confirmDeleteHistory, setConfirmDeleteHistory] = React.useState(false);
+  const [deletingHistory, setDeletingHistory] = React.useState(false);
+  const [historyNotice, setHistoryNotice] = React.useState<string | null>(null);
+
   const loadData = React.useCallback(async (branchIdOverride?: string) => {
     setLoading(true);
     setErrorMsg(null);
@@ -93,6 +102,8 @@ export default function OwnerCashClosingPage() {
         setSelectedBranchId(res.branchId || branchRes.activeBranchId);
       }
       setData(res);
+      setSelectedHistoryIds([]);
+      setConfirmDeleteHistory(false);
       setActualCash(
         String(Math.max(0, Math.round(Number(res.preview.expectedCashIdr))))
       );
@@ -146,6 +157,58 @@ export default function OwnerCashClosingPage() {
     const exp = Number(data.preview.expectedCashIdr || 0);
     return act - exp;
   }, [actualCash, data]);
+
+  const historyItems = data?.history ?? [];
+  const allHistorySelected =
+    historyItems.length > 0 &&
+    selectedHistoryIds.length === historyItems.length;
+
+  const toggleHistorySelect = (id: string) => {
+    setSelectedHistoryIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+    setConfirmDeleteHistory(false);
+  };
+
+  const toggleSelectAllHistory = () => {
+    if (allHistorySelected) {
+      setSelectedHistoryIds([]);
+    } else {
+      setSelectedHistoryIds(historyItems.map((h) => h.id));
+    }
+    setConfirmDeleteHistory(false);
+  };
+
+  const handleBulkDeleteHistory = async () => {
+    if (deletingHistory || selectedHistoryIds.length === 0) return;
+    setDeletingHistory(true);
+    setErrorMsg(null);
+    setHistoryNotice(null);
+    try {
+      const res = await apiFetch<{ deletedCount: number }>(
+        '/api/internal/owner/cash-closing',
+        {
+          method: 'DELETE',
+          body: JSON.stringify({ ids: selectedHistoryIds }),
+        }
+      );
+      setSelectedHistoryIds([]);
+      setConfirmDeleteHistory(false);
+      setHistoryNotice(
+        `${res.deletedCount} riwayat penutupan kas berhasil dihapus.`
+      );
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal menghapus riwayat penutupan kas.'
+      );
+      setConfirmDeleteHistory(false);
+    } finally {
+      setDeletingHistory(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -344,51 +407,130 @@ export default function OwnerCashClosingPage() {
 
           {/* Riwayat Tutup Kas */}
           <Card>
-            <CardHeader>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <CardTitle className="flex items-center gap-2">
                 <ClipboardList className="h-4 w-4" />
                 Riwayat Penutupan Kas
               </CardTitle>
+
+              {historyItems.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-3 py-1.5 text-xs text-[#111111] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={allHistorySelected}
+                      onChange={toggleSelectAllHistory}
+                      className="h-3.5 w-3.5 accent-[#111111]"
+                    />
+                    <span>Pilih Semua</span>
+                  </label>
+
+                  {selectedHistoryIds.length > 0 &&
+                    (confirmDeleteHistory ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={deletingHistory}
+                          onClick={() => void handleBulkDeleteHistory()}
+                          className="h-8 bg-[#991B1B] hover:bg-[#7F1D1D] text-white text-xs"
+                        >
+                          {deletingHistory
+                            ? 'Menghapus...'
+                            : `Ya, Hapus (${selectedHistoryIds.length})`}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={deletingHistory}
+                          onClick={() => setConfirmDeleteHistory(false)}
+                          className="h-8 text-xs"
+                        >
+                          Batal
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setConfirmDeleteHistory(true)}
+                        className="h-8 text-xs border-[#FECACA] text-[#991B1B] hover:bg-[#FEF2F2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Hapus Terpilih ({selectedHistoryIds.length})
+                      </Button>
+                    ))}
+                </div>
+              )}
             </CardHeader>
-            <CardContent>
-              {data.history.length === 0 ? (
+            <CardContent className="space-y-3">
+              {historyNotice && (
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-3.5 py-2.5 text-xs text-[#166534]">
+                  <span>{historyNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryNotice(null)}
+                    className="underline shrink-0"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              )}
+
+              {historyItems.length === 0 ? (
                 <p className="text-sm text-[#6B6B68]">
                   Belum ada riwayat penutupan kas.
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {data.history.map((h) => {
+                  {historyItems.map((h) => {
                     const v = Number(h.varianceIdr);
+                    const isSelected = selectedHistoryIds.includes(h.id);
                     return (
-                      <div
+                      <label
                         key={h.id}
-                        className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-3.5 text-xs space-y-1 tabular-nums"
+                        className={`flex items-start gap-3 rounded-2xl border p-3.5 text-xs cursor-pointer transition-colors tabular-nums ${
+                          isSelected
+                            ? 'border-[#111111] bg-[#F5F5F4]'
+                            : 'border-[#EAEAE8] bg-[#FAFAF9] hover:bg-[#F5F5F4]/60'
+                        }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-[#111111]">
-                            {h.branchName} • {formatWibDateTime(h.closedAt)}
-                          </span>
-                          <Badge
-                            variant={
-                              v === 0
-                                ? 'success'
-                                : v > 0
-                                  ? 'warning'
-                                  : 'danger'
-                            }
-                          >
-                            Selisih: {v > 0 ? '+' : ''}
-                            {formatRupiah(v)}
-                          </Badge>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleHistorySelect(h.id)}
+                          aria-label={`Pilih penutupan kas ${h.branchName}`}
+                          className="h-4 w-4 mt-0.5 accent-[#111111] shrink-0"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[#111111]">
+                              {h.branchName} • {formatWibDateTime(h.closedAt)}
+                            </span>
+                            <Badge
+                              variant={
+                                v === 0
+                                  ? 'success'
+                                  : v > 0
+                                    ? 'warning'
+                                    : 'danger'
+                              }
+                            >
+                              Selisih: {v > 0 ? '+' : ''}
+                              {formatRupiah(v)}
+                            </Badge>
+                          </div>
+                          <p className="text-[#6B6B68]">
+                            Ekspektasi {formatRupiah(h.expectedCashIdr)} • Fisik{' '}
+                            <strong>{formatRupiah(h.actualCashIdr)}</strong>
+                          </p>
+                          {h.notes && (
+                            <p className="text-[#9A9A95]">{h.notes}</p>
+                          )}
                         </div>
-                        <p className="text-[#6B6B68]">
-                          Ekspektasi {formatRupiah(h.expectedCashIdr)} • Fisik{' '}
-                          <strong>{formatRupiah(h.actualCashIdr)}</strong>
-                        </p>
-                        {h.notes && (
-                          <p className="text-[#9A9A95]">{h.notes}</p>
-                        )}
-                      </div>
+                      </label>
                     );
                   })}
                 </div>
