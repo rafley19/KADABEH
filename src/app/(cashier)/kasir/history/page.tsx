@@ -18,6 +18,7 @@ interface CashierTodayOrder {
   paymentStatus: string;
   isFinalActive: boolean;
   totalIdr: string;
+  notes?: string;
   picName: string;
   paymentMethod: string;
   createdAt: string;
@@ -30,6 +31,7 @@ function methodText(m: string): string {
 }
 
 export default function CashierTodayHistoryPage() {
+  const [branchName, setBranchName] = React.useState<string>('');
   const [orders, setOrders] = React.useState<CashierTodayOrder[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -46,9 +48,11 @@ export default function CashierTodayHistoryPage() {
   const loadOrders = React.useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiFetch<{ orders: CashierTodayOrder[] }>(
-        '/api/internal/cashier/orders'
-      );
+      const res = await apiFetch<{
+        branchName?: string;
+        orders: CashierTodayOrder[];
+      }>('/api/internal/cashier/orders');
+      if (res.branchName) setBranchName(res.branchName);
       setOrders(res.orders || []);
     } catch (err) {
       setErrorMsg(
@@ -102,7 +106,7 @@ export default function CashierTodayHistoryPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#6B6B68]">
-            Transaksi Cabang (WIB)
+            Transaksi Cabang {branchName ? `${branchName} ` : ''}(WIB)
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-[#111111] mt-1">
             History{' '}
@@ -187,6 +191,11 @@ export default function CashierTodayHistoryPage() {
                       <p className="text-xs text-[#6B6B68] tabular-nums">
                         {formatWibTime(ord.createdAt)} • PIC: {ord.picName}
                       </p>
+                      {ord.notes && ord.notes.trim() !== '' && (
+                        <p className="mt-1 text-[11px] text-[#444441] bg-[#F5F5F4] border border-[#EAEAE8] rounded-lg px-2 py-0.5 inline-block break-words">
+                          Catatan: {ord.notes.trim()}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">
