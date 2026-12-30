@@ -1112,6 +1112,7 @@ export async function listTodayOrdersForCashier(branchId: string) {
       subtotalIdr: orders.subtotalIdr,
       discountAmountIdr: orders.discountAmountIdr,
       totalIdr: orders.totalIdr,
+      notes: orders.notes,
       picName: employeeProfiles.displayName,
       createdAt: orders.createdAt,
     })
@@ -1152,6 +1153,7 @@ export async function listTodayOrdersForCashier(branchId: string) {
       subtotalIdr: r.subtotalIdr,
       discountAmountIdr: r.discountAmountIdr,
       totalIdr: r.totalIdr,
+      notes: r.notes || '',
       picName: r.picName,
       paymentMethod: pay?.paymentMethod ?? 'cash',
       proofUrl: pay?.proofUrl ?? '',
@@ -1187,6 +1189,7 @@ export async function listOrdersForOwner(options?: {
       discountAmountIdr: orders.discountAmountIdr,
       totalIdr: orders.totalIdr,
       totalCogsIdr: orders.totalCogsIdr,
+      notes: orders.notes,
       branchName: branches.name,
       picName: employeeProfiles.displayName,
       sessionNumber: cashierSessions.sessionNumber,
