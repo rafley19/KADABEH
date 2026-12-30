@@ -4,10 +4,14 @@ import { listIssueReportsAndAdjustmentsForOwner } from '@/server/services/revisi
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     await requireOwnerFull();
-    const data = await listIssueReportsAndAdjustmentsForOwner();
+    const url = new URL(request.url);
+    const q = url.searchParams.get('q') || undefined;
+    const data = await listIssueReportsAndAdjustmentsForOwner({
+      orderQuery: q,
+    });
     return okResponse(data);
   } catch (err) {
     return handleApiError(err);
