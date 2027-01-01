@@ -4,6 +4,7 @@ import * as React from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Building2,
   CheckCircle2,
   Loader2,
   RotateCcw,
@@ -57,7 +58,15 @@ interface RevisableOrder {
   createdAt: string;
 }
 
+interface BranchOption {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export default function OwnerTransactionIssuesPage() {
+  const [branches, setBranches] = React.useState<BranchOption[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = React.useState('');
   const [reports, setReports] = React.useState<IssueReportRow[]>([]);
   const [adjustments, setAdjustments] = React.useState<AdjustmentRow[]>([]);
   const [revisableOrders, setRevisableOrders] = React.useState<
@@ -78,44 +87,67 @@ export default function OwnerTransactionIssuesPage() {
   const [receiptModal, setReceiptModal] =
     React.useState<ReceiptSnapshotData | null>(null);
 
-  const loadData = React.useCallback(async (searchQuery?: string) => {
-    const isInitial = !initialLoadedRef.current;
-    if (isInitial) {
-      setLoading(true);
-    } else {
-      setSearchingOrders(true);
-    }
-    setErrorMsg(null);
-    try {
-      const trimmed = (searchQuery ?? '').trim();
-      const url = trimmed
-        ? `/api/internal/owner/issues?q=${encodeURIComponent(trimmed)}`
-        : '/api/internal/owner/issues';
-      const res = await apiFetch<{
-        reports: IssueReportRow[];
-        adjustments: AdjustmentRow[];
-        revisableOrders: RevisableOrder[];
-      }>(url);
-      setReports(res.reports || []);
-      setAdjustments(res.adjustments || []);
-      const ordersList = res.revisableOrders || [];
-      setRevisableOrders(ordersList);
-      setSelectedOrderId((prev) => {
-        if (prev && ordersList.some((o) => o.id === prev)) return prev;
-        return ordersList[0]?.id ?? '';
-      });
-      initialLoadedRef.current = true;
-    } catch (err) {
-      setErrorMsg(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Gagal memuat laporan kesalahan transaksi.'
-      );
-    } finally {
-      setLoading(false);
-      setSearchingOrders(false);
-    }
-  }, []);
+  const loadData = React.useCallback(
+    async (searchQuery?: string, branchIdOverride?: string) => {
+      const isInitial = !initialLoadedRef.current;
+      if (isInitial) {
+        setLoading(true);
+      } else {
+        setSearchingOrders(true);
+      }
+      setErrorMsg(null);
+      try {
+        const targetBranch = branchIdOverride ?? selectedBranchId;
+        const trimmed = (searchQuery ?? '').trim();
+        const params = new URLSearchParams();
+        if (targetBranch) params.set('branchId', targetBranch);
+        if (trimmed) params.set('q', trimmed);
+        const url = params.toString()
+          ? `/api/internal/owner/issues?${params.toString()}`
+          : '/api/internal/owner/issues';
+
+        const [branchRes, res] = await Promise.all([
+          apiFetch<{
+            activeBranchId: string | null;
+            branches: BranchOption[];
+          }>('/api/internal/owner/active-branch'),
+          apiFetch<{
+            branchId?: string | null;
+            reports: IssueReportRow[];
+            adjustments: AdjustmentRow[];
+            revisableOrders: RevisableOrder[];
+          }>(url),
+        ]);
+        if (branchRes.branches) {
+          setBranches(branchRes.branches);
+        }
+        const resolvedBranch =
+          targetBranch || res.branchId || branchRes.activeBranchId || '';
+        if (!targetBranch && resolvedBranch) {
+          setSelectedBranchId(resolvedBranch);
+        }
+        setReports(res.reports || []);
+        setAdjustments(res.adjustments || []);
+        const ordersList = res.revisableOrders || [];
+        setRevisableOrders(ordersList);
+        setSelectedOrderId((prev) => {
+          if (prev && ordersList.some((o) => o.id === prev)) return prev;
+          return ordersList[0]?.id ?? '';
+        });
+        initialLoadedRef.current = true;
+      } catch (err) {
+        setErrorMsg(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Gagal memuat laporan kesalahan transaksi.'
+        );
+      } finally {
+        setLoading(false);
+        setSearchingOrders(false);
+      }
+    },
+    [selectedBranchId]
+  );
 
   React.useEffect(() => {
     const timer = window.setTimeout(
@@ -126,6 +158,35 @@ export default function OwnerTransactionIssuesPage() {
     );
     return () => window.clearTimeout(timer);
   }, [loadData, orderSearch]);
+
+  React.useEffect(() => {
+    const onBranchChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ branchId?: string }>).detail;
+      if (detail?.branchId) {
+        setSelectedBranchId(detail.branchId);
+      }
+    };
+    window.addEventListener('owner-branch-changed', onBranchChanged);
+    return () =>
+      window.removeEventListener('owner-branch-changed', onBranchChanged);
+  }, []);
+
+  const handleSelectBranch = async (nextBranchId: string) => {
+    setSelectedBranchId(nextBranchId);
+    try {
+      await apiFetch('/api/internal/owner/active-branch', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: nextBranchId }),
+      });
+      window.dispatchEvent(
+        new CustomEvent('owner-branch-changed', {
+          detail: { branchId: nextBranchId },
+        })
+      );
+    } catch {
+      // Tetap muat data cabang yang dipilih di halaman ini
+    }
+  };
 
   const handleSettle = async (id: string) => {
     setSettlingId(id);
@@ -147,19 +208,38 @@ export default function OwnerTransactionIssuesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#6B6B68]">
-          Revisi Transaksi &amp; Selisih Pembayaran
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
-          Laporan Kesalahan{' '}
-          <span className="font-bold">Transaksi</span>
-        </h1>
-        <p className="text-sm text-[#6B6B68] mt-1">
-          Karyawan hanya dapat merevisi transaksi dalam ≤ 24 jam. Owner dapat
-          melakukan revisi kapan saja (1001 → 1001-S) dan menyelesaikan selisih
-          refund / tambah bayar.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#6B6B68]">
+            Revisi Transaksi &amp; Selisih Pembayaran
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111111] mt-1">
+            Laporan Kesalahan{' '}
+            <span className="font-bold">Transaksi</span>
+          </h1>
+          <p className="text-sm text-[#6B6B68] mt-1">
+            Karyawan hanya dapat merevisi transaksi dalam ≤ 24 jam. Owner dapat
+            melakukan revisi kapan saja (1001 → 1001-S) dan menyelesaikan selisih
+            refund / tambah bayar.
+          </p>
+        </div>
+        {branches.length > 0 && (
+          <div className="flex items-center gap-2 rounded-full border border-[#EAEAE8] bg-white px-3.5 py-2 self-start sm:self-auto shrink-0">
+            <Building2 className="h-4 w-4 text-[#6B6B68] shrink-0" />
+            <select
+              value={selectedBranchId}
+              onChange={(e) => void handleSelectBranch(e.target.value)}
+              aria-label="Pilih cabang revisi transaksi"
+              className="bg-transparent text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {/* Owner Direct Revision Picker */}
