@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lte } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
@@ -637,12 +637,28 @@ export async function getCashClosingPreviewAndHistory(
   const todayStr = getJakartaDateString();
   const startOfToday = new Date(`${todayStr}T00:00:00+07:00`);
 
+  // Check if a cash closing has already been saved today on this branch.
+  // If so, reset preview period cleanly to start strictly AFTER that last closing (0 until new session/sales occur).
+  const [lastClosingToday] = await db
+    .select({ closedAt: cashClosings.closedAt })
+    .from(cashClosings)
+    .where(
+      and(
+        eq(cashClosings.branchId, branchId),
+        gte(cashClosings.closedAt, startOfToday)
+      )
+    )
+    .orderBy(desc(cashClosings.closedAt))
+    .limit(1);
+
+  const cutoff = lastClosingToday?.closedAt ?? null;
+
   const [
     todayOrders,
     todayExpenses,
     todayRefunds,
-    todayAndOpenSessions,
-    todayClosings,
+    periodSessions,
+    openSessions,
     historyRows,
   ] = await Promise.all([
     db
@@ -653,7 +669,9 @@ export async function getCashClosingPreviewAndHistory(
           eq(orders.branchId, branchId),
           eq(orders.isFinalActive, true),
           eq(orders.orderStatus, 'completed'),
-          gte(orders.createdAt, startOfToday)
+          cutoff
+            ? gt(orders.createdAt, cutoff)
+            : gte(orders.createdAt, startOfToday)
         )
       ),
     db
@@ -665,7 +683,9 @@ export async function getCashClosingPreviewAndHistory(
       .where(
         and(
           eq(expenses.branchId, branchId),
-          gte(expenses.expenseDate, startOfToday)
+          cutoff
+            ? gt(expenses.expenseDate, cutoff)
+            : gte(expenses.expenseDate, startOfToday)
         )
       ),
     db
@@ -679,16 +699,32 @@ export async function getCashClosingPreviewAndHistory(
         and(
           eq(orders.branchId, branchId),
           eq(paymentAdjustments.adjustmentType, 'refund'),
-          gte(paymentAdjustments.createdAt, startOfToday)
+          cutoff
+            ? gt(paymentAdjustments.createdAt, cutoff)
+            : gte(paymentAdjustments.createdAt, startOfToday)
         )
       ),
     db
       .select({
         id: cashierSessions.id,
+        openingCashIdr: cashierSessions.openingCashIdr,
+        startedAt: cashierSessions.startedAt,
+      })
+      .from(cashierSessions)
+      .where(
+        and(
+          eq(cashierSessions.branchId, branchId),
+          cutoff
+            ? gt(cashierSessions.startedAt, cutoff)
+            : gte(cashierSessions.startedAt, startOfToday)
+        )
+      )
+      .orderBy(desc(cashierSessions.startedAt)),
+    db
+      .select({
+        id: cashierSessions.id,
         sessionNumber: cashierSessions.sessionNumber,
         openingCashIdr: cashierSessions.openingCashIdr,
-        status: cashierSessions.status,
-        startedAt: cashierSessions.startedAt,
         picEmployeeId: cashierSessions.currentPicEmployeeId,
         picName: employeeProfiles.displayName,
       })
@@ -700,27 +736,10 @@ export async function getCashClosingPreviewAndHistory(
       .where(
         and(
           eq(cashierSessions.branchId, branchId),
-          or(
-            eq(cashierSessions.status, 'open'),
-            gte(cashierSessions.startedAt, startOfToday)
-          )
+          eq(cashierSessions.status, 'open')
         )
       )
       .orderBy(desc(cashierSessions.startedAt)),
-    db
-      .select({
-        id: cashClosings.id,
-        cashierSessionId: cashClosings.cashierSessionId,
-        closedAt: cashClosings.closedAt,
-      })
-      .from(cashClosings)
-      .where(
-        and(
-          eq(cashClosings.branchId, branchId),
-          gte(cashClosings.closedAt, startOfToday)
-        )
-      )
-      .orderBy(desc(cashClosings.closedAt)),
     db
       .select({
         id: cashClosings.id,
@@ -765,36 +784,14 @@ export async function getCashClosingPreviewAndHistory(
     }
   }
 
-  const openSessions = todayAndOpenSessions
-    .filter((s) => s.status === 'open')
-    .map((s) => ({
-      id: s.id,
-      sessionNumber: s.sessionNumber,
-      openingCashIdr: s.openingCashIdr,
-      picEmployeeId: s.picEmployeeId,
-      picName: s.picName,
-    }));
-
-  // Include both active ('open') sessions AND today's already-closed/logged-out sessions
-  // so opening cash (e.g. Rp 150.000) is always reflected in Penutupan Kas.
-  // If a cash closing already happened earlier today on this branch, only include sessions
-  // opened after that closing (or still open & not already settled).
-  const lastClosingAt = todayClosings[0]?.closedAt ?? null;
-  const closedInPriorClosingIds = new Set(
-    todayClosings
-      .map((c) => c.cashierSessionId)
-      .filter((id): id is string => Boolean(id))
+  // Use the latest session's opening cash (> 0) in the active period rather than summing multiple
+  // sessions on the same drawer, and cleanly reset to 0 after a cash closing is recorded.
+  const latestSessionWithOpeningCash = periodSessions.find((s) =>
+    new Decimal(s.openingCashIdr).gt(0)
   );
-  const sessionsForOpeningCash = todayAndOpenSessions.filter((s) => {
-    if (!lastClosingAt) return true;
-    if (s.startedAt.getTime() > lastClosingAt.getTime()) return true;
-    return s.status === 'open' && !closedInPriorClosingIds.has(s.id);
-  });
-
-  const openingCash = sessionsForOpeningCash.reduce(
-    (acc, s) => acc.plus(s.openingCashIdr),
-    new Decimal(0)
-  );
+  const openingCash = latestSessionWithOpeningCash
+    ? new Decimal(latestSessionWithOpeningCash.openingCashIdr)
+    : new Decimal(0);
   const cashExpenses = todayExpenses
     .filter((e) => e.paymentMethod === 'cash')
     .reduce((acc, e) => acc.plus(e.amountIdr), new Decimal(0));
