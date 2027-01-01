@@ -1057,6 +1057,103 @@ export async function closeCashierSession(
   });
 }
 
+export async function closeCashierSessionsByOwner(input: {
+  cashierSessionId?: string | null;
+  closeAll?: boolean;
+  ownerUserId: string | null;
+  ipAddress: string;
+}): Promise<{
+  closedCount: number;
+  closedSessionNumbers: string[];
+}> {
+  await ensureDatabaseBootstrapped();
+  if (!input.closeAll && !input.cashierSessionId) {
+    throw new ValidationError('Pilih sesi kasir aktif yang ingin ditutup.');
+  }
+
+  const db = getDb();
+  const targets = await db
+    .select({
+      id: cashierSessions.id,
+      sessionNumber: cashierSessions.sessionNumber,
+      branchId: cashierSessions.branchId,
+      currentPicEmployeeId: cashierSessions.currentPicEmployeeId,
+    })
+    .from(cashierSessions)
+    .where(
+      input.closeAll
+        ? eq(cashierSessions.status, 'open')
+        : and(
+            eq(cashierSessions.id, input.cashierSessionId!),
+            eq(cashierSessions.status, 'open')
+          )
+    );
+
+  if (targets.length === 0) {
+    if (input.closeAll) {
+      return { closedCount: 0, closedSessionNumbers: [] };
+    }
+    throw new NotFoundError(
+      'Sesi kasir aktif tidak ditemukan atau sudah ditutup.'
+    );
+  }
+
+  const targetIds = targets.map((t) => t.id);
+  const now = new Date();
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(cashierSessionMembers)
+      .set({ endedAt: now })
+      .where(
+        and(
+          inArray(cashierSessionMembers.cashierSessionId, targetIds),
+          isNull(cashierSessionMembers.endedAt)
+        )
+      );
+
+    await tx
+      .update(cashierSessions)
+      .set({ status: 'closed', endedAt: now, updatedAt: now })
+      .where(inArray(cashierSessions.id, targetIds));
+
+    await tx
+      .update(authSessions)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          inArray(authSessions.cashierSessionId, targetIds),
+          isNull(authSessions.revokedAt)
+        )
+      );
+
+    for (const target of targets) {
+      await logAudit(
+        {
+          branchId: target.branchId,
+          actorUserId: input.ownerUserId,
+          picEmployeeId: target.currentPicEmployeeId,
+          action: 'CASHIER_SESSION_CLOSED_BY_OWNER',
+          entityType: 'cashier_session',
+          entityId: target.id,
+          afterJson: {
+            sessionNumber: target.sessionNumber,
+            closedByOwner: true,
+          },
+          reason: 'Ditutup oleh Owner (kasir lupa menutup sesi)',
+          ipAddress: input.ipAddress,
+        },
+        tx
+      );
+    }
+  });
+
+  return {
+    closedCount: targets.length,
+    closedSessionNumbers: targets.map((t) => t.sessionNumber),
+  };
+}
+
 export async function logoutAuthSession(
   session: ActiveAuthContext | null,
   ipAddress: string
