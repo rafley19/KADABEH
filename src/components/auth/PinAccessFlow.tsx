@@ -65,6 +65,8 @@ interface PicOption {
 interface PicsResponse {
   branchId: string;
   pics: PicOption[];
+  isOpeningCashLocked?: boolean;
+  lockedOpeningCashIdr?: string | null;
 }
 
 export function PinAccessFlow() {
@@ -126,12 +128,15 @@ export function PinAccessFlow() {
   const [pics, setPics] = React.useState<PicOption[]>([]);
   const [selectedPicId, setSelectedPicId] = React.useState<string>('');
   const [openingCash, setOpeningCash] = React.useState('0');
+  const [openingCashLocked, setOpeningCashLocked] = React.useState(false);
 
   const resetToPin = () => {
     setStep('pin');
     setPin('');
     setErrorMsg(null);
     setLocationResult(null);
+    setOpeningCash('0');
+    setOpeningCashLocked(false);
     setPics([]);
     setSelectedPicId('');
     setPassword('');
@@ -254,6 +259,15 @@ export function PinAccessFlow() {
       );
       setPics(data.pics || []);
       setSelectedPicId(data.pics?.[0]?.id ?? '');
+      if (data.isOpeningCashLocked && data.lockedOpeningCashIdr) {
+        setOpeningCashLocked(true);
+        setOpeningCash(
+          String(Math.max(0, Math.round(Number(data.lockedOpeningCashIdr))))
+        );
+      } else {
+        setOpeningCashLocked(false);
+        setOpeningCash('0');
+      }
       setStep('select_pic');
     } catch (err) {
       setErrorMsg(
@@ -957,24 +971,47 @@ export function PinAccessFlow() {
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="opening-cash"
-                      className="block text-xs font-medium text-[#6B6B68] mb-1.5"
-                    >
-                      Saldo Kas Awal Laci (Rp) — Opsional
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="opening-cash"
+                        className="block text-xs font-medium text-[#6B6B68]"
+                      >
+                        {openingCashLocked
+                          ? 'Saldo Kas Awal Laci Berjalan (Rp)'
+                          : 'Saldo Kas Awal Laci (Rp) — Opsional'}
+                      </label>
+                      {openingCashLocked && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#EAEAE8] bg-[#F5F5F4] px-2.5 py-0.5 text-[10px] font-medium text-[#111111]">
+                          <Lock className="h-2.5 w-2.5" />
+                          Terkunci
+                        </span>
+                      )}
+                    </div>
                     <Input
                       id="opening-cash"
                       type="text"
                       inputMode="numeric"
                       value={formatThousandsId(openingCash)}
-                      onChange={(e) =>
-                        setOpeningCash(parseThousandsDigits(e.target.value))
-                      }
+                      onChange={(e) => {
+                        if (openingCashLocked) return;
+                        setOpeningCash(parseThousandsDigits(e.target.value));
+                      }}
                       placeholder="0"
-                      className="tabular-nums"
-                      disabled={loading}
+                      className={`tabular-nums ${
+                        openingCashLocked
+                          ? 'bg-[#F5F5F4] font-semibold text-[#111111] cursor-not-allowed'
+                          : ''
+                      }`}
+                      readOnly={openingCashLocked}
+                      disabled={loading || openingCashLocked}
                     />
+                    {openingCashLocked && (
+                      <p className="text-[11px] text-[#6B6B68] mt-1.5 leading-relaxed">
+                        Melanjutkan saldo kas awal cabang yang sedang berjalan.
+                        Saldo kas awal baru dapat diinput setelah Owner
+                        melakukan Penutupan Kas.
+                      </p>
+                    )}
                   </div>
                 </>
               )}
