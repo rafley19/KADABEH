@@ -4,7 +4,10 @@ import {
 } from '@/lib/auth/session';
 import { ForbiddenError, UnauthorizedError } from '@/lib/utils/errors';
 import { handleApiError, okResponse } from '@/lib/utils/api-response';
-import { listActivePicsForBranch } from '@/server/services/auth.service';
+import {
+  getActiveLockedOpeningCashForBranch,
+  listActivePicsForBranch,
+} from '@/server/services/auth.service';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,10 +53,18 @@ export async function GET(request: Request) {
       throw new ForbiddenError('Cabang target tidak ditemukan.');
     }
 
-    const pics = await listActivePicsForBranch(targetBranchId, {
-      includeOwners,
+    const [pics, lockedOpening] = await Promise.all([
+      listActivePicsForBranch(targetBranchId, {
+        includeOwners,
+      }),
+      getActiveLockedOpeningCashForBranch(targetBranchId),
+    ]);
+    return okResponse({
+      branchId: targetBranchId,
+      pics,
+      isOpeningCashLocked: lockedOpening.isLocked,
+      lockedOpeningCashIdr: lockedOpening.openingCashIdr,
     });
-    return okResponse({ branchId: targetBranchId, pics });
   } catch (err) {
     return handleApiError(err);
   }
