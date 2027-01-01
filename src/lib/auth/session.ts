@@ -31,6 +31,7 @@ export interface ActiveAuthContext {
   cashierSessionId: string | null;
   cashierSessionNumber: string | null;
   cashierSessionStatus: string | null;
+  cashierOpeningCashIdr: string | null;
   picEmployeeId: string | null;
   picDisplayName: string | null;
 }
@@ -106,6 +107,7 @@ export async function getActiveSessionFromCookies(): Promise<ActiveAuthContext |
 
   let cashierSessionNumber: string | null = null;
   let cashierSessionStatus: string | null = null;
+  let cashierOpeningCashIdr: string | null = null;
   let picEmployeeId: string | null = null;
   let picDisplayName: string | null = null;
 
@@ -123,6 +125,7 @@ export async function getActiveSessionFromCookies(): Promise<ActiveAuthContext |
 
     cashierSessionNumber = cs.sessionNumber;
     cashierSessionStatus = cs.status;
+    cashierOpeningCashIdr = cs.openingCashIdr;
     picEmployeeId = cs.currentPicEmployeeId;
 
     const [pic] = await db
@@ -145,6 +148,7 @@ export async function getActiveSessionFromCookies(): Promise<ActiveAuthContext |
     cashierSessionId: session.cashierSessionId,
     cashierSessionNumber,
     cashierSessionStatus,
+    cashierOpeningCashIdr,
     picEmployeeId,
     picDisplayName,
   };
