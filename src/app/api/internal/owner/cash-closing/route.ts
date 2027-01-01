@@ -6,6 +6,7 @@ import {
   deleteCashClosings,
   getCashClosingPreviewAndHistory,
   recordCashClosing,
+  resetOpeningCashForBranchToday,
 } from '@/server/services/reports.service';
 
 export const dynamic = 'force-dynamic';
@@ -24,6 +25,10 @@ const deleteClosingsSchema = z.object({
   ids: z
     .array(z.string().uuid('ID riwayat penutupan kas tidak valid.'))
     .min(1, 'Pilih minimal 1 riwayat penutupan kas untuk dihapus.'),
+});
+
+const resetOpeningSchema = z.object({
+  branchId: z.string().uuid().optional().nullable(),
 });
 
 export async function GET(request: Request) {
@@ -50,6 +55,21 @@ export async function POST(request: Request) {
       ipAddress: getClientIp(request),
     });
     return okResponse(created, 201);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const owner = await requireOwnerFull();
+    const body = resetOpeningSchema.parse(await request.json().catch(() => ({})));
+    const result = await resetOpeningCashForBranchToday({
+      branchId: body.branchId || owner.branchId,
+      actorUserId: owner.authenticatorUserId,
+      ipAddress: getClientIp(request),
+    });
+    return okResponse(result);
   } catch (err) {
     return handleApiError(err);
   }
