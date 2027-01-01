@@ -255,7 +255,7 @@ export function PinAccessFlow() {
     try {
       const data = await apiFetch<PicsResponse>(
         `/api/internal/auth/pics?branchId=${encodeURIComponent(branchId)}`,
-        { method: 'GET' }
+        { method: 'GET', cache: 'no-store' }
       );
       setPics(data.pics || []);
       setSelectedPicId(data.pics?.[0]?.id ?? '');
