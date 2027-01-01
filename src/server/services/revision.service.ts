@@ -589,49 +589,73 @@ export async function reportAndReviseOrder(
 
 export async function listIssueReportsAndAdjustmentsForOwner(options?: {
   orderQuery?: string;
+  branchId?: string | null;
 }) {
   await ensureDatabaseBootstrapped();
   const db = getDb();
 
   const cleanQuery = (options?.orderQuery ?? '').trim().replace(/^#+/, '');
+  const branchId = options?.branchId || null;
+
+  const activeOrderConditions = [
+    eq(orders.isFinalActive, true),
+    eq(orders.orderStatus, 'completed'),
+  ];
+  if (branchId) {
+    activeOrderConditions.push(eq(orders.branchId, branchId));
+  }
+  if (cleanQuery) {
+    activeOrderConditions.push(ilike(orders.orderNumber, `%${cleanQuery}%`));
+  }
+
+  const reportsBase = db
+    .select({
+      id: transactionIssueReports.id,
+      orderId: transactionIssueReports.orderId,
+      rootOrderId: transactionIssueReports.rootOrderId,
+      branchName: branches.name,
+      orderNumber: orders.orderNumber,
+      reasonCategory: transactionIssueReports.reasonCategory,
+      description: transactionIssueReports.description,
+      status: transactionIssueReports.status,
+      reporterPicName: employeeProfiles.displayName,
+      createdAt: transactionIssueReports.createdAt,
+    })
+    .from(transactionIssueReports)
+    .innerJoin(branches, eq(transactionIssueReports.branchId, branches.id))
+    .innerJoin(orders, eq(transactionIssueReports.orderId, orders.id))
+    .leftJoin(
+      employeeProfiles,
+      eq(transactionIssueReports.reportedByPicId, employeeProfiles.id)
+    );
+
+  const adjustmentsBase = db
+    .select({
+      id: paymentAdjustments.id,
+      sourceOrderId: paymentAdjustments.sourceOrderId,
+      revisedOrderId: paymentAdjustments.revisedOrderId,
+      adjustmentType: paymentAdjustments.adjustmentType,
+      paymentMethod: paymentAdjustments.paymentMethod,
+      deltaAmountIdr: paymentAdjustments.deltaAmountIdr,
+      status: paymentAdjustments.status,
+      reason: paymentAdjustments.reason,
+      settledAt: paymentAdjustments.settledAt,
+      createdAt: paymentAdjustments.createdAt,
+    })
+    .from(paymentAdjustments)
+    .innerJoin(orders, eq(paymentAdjustments.rootOrderId, orders.id));
 
   const [reports, adjustments, activeOrders] = await Promise.all([
-    db
-      .select({
-        id: transactionIssueReports.id,
-        orderId: transactionIssueReports.orderId,
-        rootOrderId: transactionIssueReports.rootOrderId,
-        branchName: branches.name,
-        orderNumber: orders.orderNumber,
-        reasonCategory: transactionIssueReports.reasonCategory,
-        description: transactionIssueReports.description,
-        status: transactionIssueReports.status,
-        reporterPicName: employeeProfiles.displayName,
-        createdAt: transactionIssueReports.createdAt,
-      })
-      .from(transactionIssueReports)
-      .innerJoin(branches, eq(transactionIssueReports.branchId, branches.id))
-      .innerJoin(orders, eq(transactionIssueReports.orderId, orders.id))
-      .leftJoin(
-        employeeProfiles,
-        eq(transactionIssueReports.reportedByPicId, employeeProfiles.id)
-      )
+    (branchId
+      ? reportsBase.where(eq(transactionIssueReports.branchId, branchId))
+      : reportsBase
+    )
       .orderBy(desc(transactionIssueReports.createdAt))
       .limit(60),
-    db
-      .select({
-        id: paymentAdjustments.id,
-        sourceOrderId: paymentAdjustments.sourceOrderId,
-        revisedOrderId: paymentAdjustments.revisedOrderId,
-        adjustmentType: paymentAdjustments.adjustmentType,
-        paymentMethod: paymentAdjustments.paymentMethod,
-        deltaAmountIdr: paymentAdjustments.deltaAmountIdr,
-        status: paymentAdjustments.status,
-        reason: paymentAdjustments.reason,
-        settledAt: paymentAdjustments.settledAt,
-        createdAt: paymentAdjustments.createdAt,
-      })
-      .from(paymentAdjustments)
+    (branchId
+      ? adjustmentsBase.where(eq(orders.branchId, branchId))
+      : adjustmentsBase
+    )
       .orderBy(desc(paymentAdjustments.createdAt))
       .limit(60),
     db
@@ -644,18 +668,7 @@ export async function listIssueReportsAndAdjustmentsForOwner(options?: {
       })
       .from(orders)
       .innerJoin(branches, eq(orders.branchId, branches.id))
-      .where(
-        cleanQuery
-          ? and(
-              eq(orders.isFinalActive, true),
-              eq(orders.orderStatus, 'completed'),
-              ilike(orders.orderNumber, `%${cleanQuery}%`)
-            )
-          : and(
-              eq(orders.isFinalActive, true),
-              eq(orders.orderStatus, 'completed')
-            )
-      )
+      .where(and(...activeOrderConditions))
       .orderBy(desc(orders.createdAt))
       .limit(50),
   ]);

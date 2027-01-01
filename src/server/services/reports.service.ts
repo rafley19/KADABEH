@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lte, or } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
@@ -637,82 +637,111 @@ export async function getCashClosingPreviewAndHistory(
   const todayStr = getJakartaDateString();
   const startOfToday = new Date(`${todayStr}T00:00:00+07:00`);
 
-  const [todayOrders, todayExpenses, todayRefunds, openSessions, historyRows] =
-    await Promise.all([
-      db
-        .select({ id: orders.id, totalIdr: orders.totalIdr })
-        .from(orders)
-        .where(
-          and(
-            eq(orders.branchId, branchId),
-            eq(orders.isFinalActive, true),
-            eq(orders.orderStatus, 'completed'),
-            gte(orders.createdAt, startOfToday)
-          )
-        ),
-      db
-        .select({
-          amountIdr: expenses.amountIdr,
-          paymentMethod: expenses.paymentMethod,
-        })
-        .from(expenses)
-        .where(
-          and(
-            eq(expenses.branchId, branchId),
-            gte(expenses.expenseDate, startOfToday)
-          )
-        ),
-      db
-        .select({
-          deltaAmountIdr: paymentAdjustments.deltaAmountIdr,
-          paymentMethod: paymentAdjustments.paymentMethod,
-        })
-        .from(paymentAdjustments)
-        .where(
-          and(
-            eq(paymentAdjustments.adjustmentType, 'refund'),
-            gte(paymentAdjustments.createdAt, startOfToday)
-          )
-        ),
-      db
-        .select({
-          id: cashierSessions.id,
-          sessionNumber: cashierSessions.sessionNumber,
-          openingCashIdr: cashierSessions.openingCashIdr,
-          picEmployeeId: cashierSessions.currentPicEmployeeId,
-          picName: employeeProfiles.displayName,
-        })
-        .from(cashierSessions)
-        .innerJoin(
-          employeeProfiles,
-          eq(cashierSessions.currentPicEmployeeId, employeeProfiles.id)
+  const [
+    todayOrders,
+    todayExpenses,
+    todayRefunds,
+    todayAndOpenSessions,
+    todayClosings,
+    historyRows,
+  ] = await Promise.all([
+    db
+      .select({ id: orders.id, totalIdr: orders.totalIdr })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.branchId, branchId),
+          eq(orders.isFinalActive, true),
+          eq(orders.orderStatus, 'completed'),
+          gte(orders.createdAt, startOfToday)
         )
-        .where(
-          and(
-            eq(cashierSessions.branchId, branchId),
-            eq(cashierSessions.status, 'open')
+      ),
+    db
+      .select({
+        amountIdr: expenses.amountIdr,
+        paymentMethod: expenses.paymentMethod,
+      })
+      .from(expenses)
+      .where(
+        and(
+          eq(expenses.branchId, branchId),
+          gte(expenses.expenseDate, startOfToday)
+        )
+      ),
+    db
+      .select({
+        deltaAmountIdr: paymentAdjustments.deltaAmountIdr,
+        paymentMethod: paymentAdjustments.paymentMethod,
+      })
+      .from(paymentAdjustments)
+      .innerJoin(orders, eq(paymentAdjustments.rootOrderId, orders.id))
+      .where(
+        and(
+          eq(orders.branchId, branchId),
+          eq(paymentAdjustments.adjustmentType, 'refund'),
+          gte(paymentAdjustments.createdAt, startOfToday)
+        )
+      ),
+    db
+      .select({
+        id: cashierSessions.id,
+        sessionNumber: cashierSessions.sessionNumber,
+        openingCashIdr: cashierSessions.openingCashIdr,
+        status: cashierSessions.status,
+        startedAt: cashierSessions.startedAt,
+        picEmployeeId: cashierSessions.currentPicEmployeeId,
+        picName: employeeProfiles.displayName,
+      })
+      .from(cashierSessions)
+      .innerJoin(
+        employeeProfiles,
+        eq(cashierSessions.currentPicEmployeeId, employeeProfiles.id)
+      )
+      .where(
+        and(
+          eq(cashierSessions.branchId, branchId),
+          or(
+            eq(cashierSessions.status, 'open'),
+            gte(cashierSessions.startedAt, startOfToday)
           )
-        ),
-      db
-        .select({
-          id: cashClosings.id,
-          branchName: branches.name,
-          openingCashIdr: cashClosings.openingCashIdr,
-          cashSalesIdr: cashClosings.cashSalesIdr,
-          nonCashSalesIdr: cashClosings.nonCashSalesIdr,
-          cashExpensesIdr: cashClosings.cashExpensesIdr,
-          cashRefundsIdr: cashClosings.cashRefundsIdr,
-          expectedCashIdr: cashClosings.expectedCashIdr,
-          actualCashIdr: cashClosings.actualCashIdr,
-          varianceIdr: cashClosings.varianceIdr,
-          notes: cashClosings.notes,
-          closedAt: cashClosings.closedAt,
-        })
-        .from(cashClosings)
-        .innerJoin(branches, eq(cashClosings.branchId, branches.id))
-        .orderBy(desc(cashClosings.closedAt))
-        .limit(30),
-    ]);
+        )
+      )
+      .orderBy(desc(cashierSessions.startedAt)),
+    db
+      .select({
+        id: cashClosings.id,
+        cashierSessionId: cashClosings.cashierSessionId,
+        closedAt: cashClosings.closedAt,
+      })
+      .from(cashClosings)
+      .where(
+        and(
+          eq(cashClosings.branchId, branchId),
+          gte(cashClosings.closedAt, startOfToday)
+        )
+      )
+      .orderBy(desc(cashClosings.closedAt)),
+    db
+      .select({
+        id: cashClosings.id,
+        branchName: branches.name,
+        openingCashIdr: cashClosings.openingCashIdr,
+        cashSalesIdr: cashClosings.cashSalesIdr,
+        nonCashSalesIdr: cashClosings.nonCashSalesIdr,
+        cashExpensesIdr: cashClosings.cashExpensesIdr,
+        cashRefundsIdr: cashClosings.cashRefundsIdr,
+        expectedCashIdr: cashClosings.expectedCashIdr,
+        actualCashIdr: cashClosings.actualCashIdr,
+        varianceIdr: cashClosings.varianceIdr,
+        notes: cashClosings.notes,
+        closedAt: cashClosings.closedAt,
+      })
+      .from(cashClosings)
+      .innerJoin(branches, eq(cashClosings.branchId, branches.id))
+      .where(eq(cashClosings.branchId, branchId))
+      .orderBy(desc(cashClosings.closedAt))
+      .limit(30),
+  ]);
 
   const orderIds = todayOrders.map((o) => o.id);
   const payRows =
@@ -736,7 +765,33 @@ export async function getCashClosingPreviewAndHistory(
     }
   }
 
-  const openingCash = openSessions.reduce(
+  const openSessions = todayAndOpenSessions
+    .filter((s) => s.status === 'open')
+    .map((s) => ({
+      id: s.id,
+      sessionNumber: s.sessionNumber,
+      openingCashIdr: s.openingCashIdr,
+      picEmployeeId: s.picEmployeeId,
+      picName: s.picName,
+    }));
+
+  // Include both active ('open') sessions AND today's already-closed/logged-out sessions
+  // so opening cash (e.g. Rp 150.000) is always reflected in Penutupan Kas.
+  // If a cash closing already happened earlier today on this branch, only include sessions
+  // opened after that closing (or still open & not already settled).
+  const lastClosingAt = todayClosings[0]?.closedAt ?? null;
+  const closedInPriorClosingIds = new Set(
+    todayClosings
+      .map((c) => c.cashierSessionId)
+      .filter((id): id is string => Boolean(id))
+  );
+  const sessionsForOpeningCash = todayAndOpenSessions.filter((s) => {
+    if (!lastClosingAt) return true;
+    if (s.startedAt.getTime() > lastClosingAt.getTime()) return true;
+    return s.status === 'open' && !closedInPriorClosingIds.has(s.id);
+  });
+
+  const openingCash = sessionsForOpeningCash.reduce(
     (acc, s) => acc.plus(s.openingCashIdr),
     new Decimal(0)
   );
