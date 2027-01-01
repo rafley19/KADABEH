@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lte, or } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
@@ -964,4 +964,68 @@ export async function deleteCashClosings(input: {
   });
 
   return { deletedCount: deletedRows.length };
+}
+
+export async function resetOpeningCashForBranchToday(input: {
+  branchId?: string | null;
+  actorUserId: string | null;
+  ipAddress: string;
+}): Promise<{ branchId: string; resetCount: number }> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  let targetBranchId = input.branchId || null;
+  if (!targetBranchId) {
+    const [b] = await db
+      .select({ id: branches.id })
+      .from(branches)
+      .where(eq(branches.isActive, true))
+      .orderBy(asc(branches.createdAt))
+      .limit(1);
+    if (!b) throw new NotFoundError('Cabang aktif tidak ditemukan.');
+    targetBranchId = b.id;
+  }
+
+  const todayStr = getJakartaDateString();
+  const startOfToday = new Date(`${todayStr}T00:00:00+07:00`);
+  const now = new Date();
+
+  const updatedRows = await db.transaction(async (tx) => {
+    const rows = await tx
+      .update(cashierSessions)
+      .set({ openingCashIdr: '0.00', updatedAt: now })
+      .where(
+        and(
+          eq(cashierSessions.branchId, targetBranchId!),
+          or(
+            eq(cashierSessions.status, 'open'),
+            gte(cashierSessions.startedAt, startOfToday)
+          )
+        )
+      )
+      .returning({ id: cashierSessions.id });
+
+    await logAudit(
+      {
+        branchId: targetBranchId,
+        actorUserId: input.actorUserId,
+        action: 'CASH_OPENING_RESET',
+        entityType: 'cashier_session',
+        entityId: rows[0]?.id ?? targetBranchId!,
+        afterJson: {
+          resetCount: rows.length,
+          openingCashIdr: '0.00',
+        },
+        ipAddress: input.ipAddress,
+      },
+      tx
+    );
+
+    return rows;
+  });
+
+  return {
+    branchId: targetBranchId,
+    resetCount: updatedRows.length,
+  };
 }
