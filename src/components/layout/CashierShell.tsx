@@ -14,9 +14,11 @@ import {
   Store,
   Tag,
   UserCheck,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { ActiveAuthContext } from '@/lib/auth/session';
+import { formatRupiah } from '@/lib/money';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -219,8 +221,21 @@ export function CashierShell({
             </Badge>
           </div>
 
-          {/* Active PIC + Controls */}
-          <div className="flex items-center gap-2">
+          {/* Active PIC + Opening Cash + Controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#EAEAE8] bg-[#FAFAF9] px-3 py-1.5 text-xs font-medium text-[#111111] tabular-nums"
+              title="Saldo kas awal laci untuk sesi kasir ini"
+            >
+              <Wallet className="h-3.5 w-3.5 text-[#166534] shrink-0" />
+              <span className="text-[#6B6B68] hidden md:inline">
+                Kas Awal Laci:
+              </span>
+              <span className="font-semibold text-[#111111]">
+                {formatRupiah(session.cashierOpeningCashIdr ?? '0')}
+              </span>
+            </div>
+
             <button
               type="button"
               onClick={() => void openSwitchPicModal()}
