@@ -893,6 +893,21 @@ export async function recordCashClosing(input: {
         .where(eq(cashierSessions.id, input.cashierSessionId));
     }
 
+    // Clear openingCashIdr on sessions already accounted for in this cash closing
+    // so deleting a cash closing history record later cannot resurrect stale opening cash.
+    await tx
+      .update(cashierSessions)
+      .set({ openingCashIdr: '0.00', updatedAt: new Date() })
+      .where(
+        and(
+          eq(cashierSessions.branchId, snapshot.branchId),
+          or(
+            eq(cashierSessions.status, 'open'),
+            lte(cashierSessions.startedAt, row.closedAt)
+          )
+        )
+      );
+
     await logAudit(
       {
         branchId: snapshot.branchId,
@@ -986,30 +1001,13 @@ export async function resetOpeningCashForBranchToday(input: {
     targetBranchId = b.id;
   }
 
-  const [lastClosingAny] = await db
-    .select({ closedAt: cashClosings.closedAt })
-    .from(cashClosings)
-    .where(eq(cashClosings.branchId, targetBranchId))
-    .orderBy(desc(cashClosings.closedAt))
-    .limit(1);
-
   const now = new Date();
 
   const updatedRows = await db.transaction(async (tx) => {
     const rows = await tx
       .update(cashierSessions)
       .set({ openingCashIdr: '0.00', updatedAt: now })
-      .where(
-        lastClosingAny
-          ? and(
-              eq(cashierSessions.branchId, targetBranchId!),
-              or(
-                eq(cashierSessions.status, 'open'),
-                gt(cashierSessions.startedAt, lastClosingAny.closedAt)
-              )
-            )
-          : eq(cashierSessions.branchId, targetBranchId!)
-      )
+      .where(eq(cashierSessions.branchId, targetBranchId!))
       .returning({ id: cashierSessions.id });
 
     await logAudit(

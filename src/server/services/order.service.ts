@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, or, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import {
   branches,
+  cashClosings,
   cashierSessionMembers,
   cashierSessions,
   discounts,
@@ -1502,6 +1503,44 @@ export async function deleteOrdersForOwner(input: {
 
     await tx.delete(orders).where(inArray(orders.id, allOrderIds));
 
+    // If all orders in the active period of an affected branch are now deleted,
+    // reset cashier opening cash to Rp 0 so the drawer starts fresh on next cashier login.
+    const affectedBranchIds = Array.from(
+      new Set(groupOrders.map((o) => o.branchId))
+    );
+    const openingCashResetBranches: string[] = [];
+    const resetNow = new Date();
+
+    for (const branchId of affectedBranchIds) {
+      const [lastClosing] = await tx
+        .select({ closedAt: cashClosings.closedAt })
+        .from(cashClosings)
+        .where(eq(cashClosings.branchId, branchId))
+        .orderBy(desc(cashClosings.closedAt))
+        .limit(1);
+
+      const remainingOrders = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(
+          lastClosing
+            ? and(
+                eq(orders.branchId, branchId),
+                gt(orders.createdAt, lastClosing.closedAt)
+              )
+            : eq(orders.branchId, branchId)
+        )
+        .limit(1);
+
+      if (remainingOrders.length === 0) {
+        await tx
+          .update(cashierSessions)
+          .set({ openingCashIdr: '0.00', updatedAt: resetNow })
+          .where(eq(cashierSessions.branchId, branchId));
+        openingCashResetBranches.push(branchId);
+      }
+    }
+
     await logAudit(
       {
         branchId: groupOrders[0]?.branchId ?? null,
@@ -1512,6 +1551,7 @@ export async function deleteOrdersForOwner(input: {
           deletedCount: allOrderIds.length,
           deletedOrderNumbers,
           stockRestored: shouldRestoreStock,
+          openingCashResetBranches,
         },
         ipAddress: input.ipAddress,
       },
