@@ -637,21 +637,20 @@ export async function getCashClosingPreviewAndHistory(
   const todayStr = getJakartaDateString();
   const startOfToday = new Date(`${todayStr}T00:00:00+07:00`);
 
-  // Check if a cash closing has already been saved today on this branch.
-  // If so, reset preview period cleanly to start strictly AFTER that last closing (0 until new session/sales occur).
-  const [lastClosingToday] = await db
+  // Check the latest Penutupan Kas for this branch (across dates).
+  // Opening cash continues seamlessly until Owner performs Penutupan Kas (or Reset Rp 0).
+  const [lastClosingAny] = await db
     .select({ closedAt: cashClosings.closedAt })
     .from(cashClosings)
-    .where(
-      and(
-        eq(cashClosings.branchId, branchId),
-        gte(cashClosings.closedAt, startOfToday)
-      )
-    )
+    .where(eq(cashClosings.branchId, branchId))
     .orderBy(desc(cashClosings.closedAt))
     .limit(1);
 
-  const cutoff = lastClosingToday?.closedAt ?? null;
+  const openingCashCutoff = lastClosingAny?.closedAt ?? null;
+  const cutoff =
+    lastClosingAny && lastClosingAny.closedAt >= startOfToday
+      ? lastClosingAny.closedAt
+      : null;
 
   const [
     todayOrders,
@@ -712,14 +711,15 @@ export async function getCashClosingPreviewAndHistory(
       })
       .from(cashierSessions)
       .where(
-        and(
-          eq(cashierSessions.branchId, branchId),
-          cutoff
-            ? gt(cashierSessions.startedAt, cutoff)
-            : gte(cashierSessions.startedAt, startOfToday)
-        )
+        openingCashCutoff
+          ? and(
+              eq(cashierSessions.branchId, branchId),
+              gt(cashierSessions.startedAt, openingCashCutoff)
+            )
+          : eq(cashierSessions.branchId, branchId)
       )
-      .orderBy(desc(cashierSessions.startedAt)),
+      .orderBy(desc(cashierSessions.startedAt))
+      .limit(50),
     db
       .select({
         id: cashierSessions.id,
@@ -986,8 +986,13 @@ export async function resetOpeningCashForBranchToday(input: {
     targetBranchId = b.id;
   }
 
-  const todayStr = getJakartaDateString();
-  const startOfToday = new Date(`${todayStr}T00:00:00+07:00`);
+  const [lastClosingAny] = await db
+    .select({ closedAt: cashClosings.closedAt })
+    .from(cashClosings)
+    .where(eq(cashClosings.branchId, targetBranchId))
+    .orderBy(desc(cashClosings.closedAt))
+    .limit(1);
+
   const now = new Date();
 
   const updatedRows = await db.transaction(async (tx) => {
@@ -995,13 +1000,15 @@ export async function resetOpeningCashForBranchToday(input: {
       .update(cashierSessions)
       .set({ openingCashIdr: '0.00', updatedAt: now })
       .where(
-        and(
-          eq(cashierSessions.branchId, targetBranchId!),
-          or(
-            eq(cashierSessions.status, 'open'),
-            gte(cashierSessions.startedAt, startOfToday)
-          )
-        )
+        lastClosingAny
+          ? and(
+              eq(cashierSessions.branchId, targetBranchId!),
+              or(
+                eq(cashierSessions.status, 'open'),
+                gt(cashierSessions.startedAt, lastClosingAny.closedAt)
+              )
+            )
+          : eq(cashierSessions.branchId, targetBranchId!)
       )
       .returning({ id: cashierSessions.id });
 

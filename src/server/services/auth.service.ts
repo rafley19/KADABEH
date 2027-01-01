@@ -3,6 +3,7 @@ import {
   accessPins,
   authSessions,
   branches,
+  cashClosings,
   cashierSessionMembers,
   cashierSessions,
   employeeProfiles,
@@ -583,6 +584,51 @@ export async function listActivePicsForBranch(
   return rows;
 }
 
+/**
+ * Checks whether the target branch already has a running opening cash amount (> 0)
+ * entered since the branch's last Penutupan Kas (cash_closings).
+ * While Owner has not performed Penutupan Kas (or Reset Rp 0), that opening cash
+ * stays locked and continues seamlessly across cashier restarts / shift changes.
+ */
+export async function getActiveLockedOpeningCashForBranch(
+  branchId: string
+): Promise<{ isLocked: boolean; openingCashIdr: string | null }> {
+  await ensureDatabaseBootstrapped();
+  const db = getDb();
+
+  const [lastClosing] = await db
+    .select({ closedAt: cashClosings.closedAt })
+    .from(cashClosings)
+    .where(eq(cashClosings.branchId, branchId))
+    .orderBy(desc(cashClosings.closedAt))
+    .limit(1);
+
+  const sessionRows = await db
+    .select({
+      openingCashIdr: cashierSessions.openingCashIdr,
+    })
+    .from(cashierSessions)
+    .where(
+      lastClosing
+        ? and(
+            eq(cashierSessions.branchId, branchId),
+            gt(cashierSessions.startedAt, lastClosing.closedAt)
+          )
+        : eq(cashierSessions.branchId, branchId)
+    )
+    .orderBy(desc(cashierSessions.startedAt))
+    .limit(50);
+
+  const running = sessionRows.find((s) => Number(s.openingCashIdr) > 0);
+  if (!running) {
+    return { isLocked: false, openingCashIdr: null };
+  }
+  return {
+    isLocked: true,
+    openingCashIdr: running.openingCashIdr,
+  };
+}
+
 export async function startCashierSession(input: {
   challengeSessionId: string;
   challengeKind: string;
@@ -666,6 +712,13 @@ export async function startCashierSession(input: {
   const rawSessionToken = generateSessionToken();
   const sessionTokenHash = hashSessionToken(rawSessionToken);
   const expiresAt = new Date(Date.now() + CASHIER_SESSION_TTL_MS);
+
+  // Enforce locked running opening cash while Owner has not closed cash for this branch
+  const lockedOpening = await getActiveLockedOpeningCashForBranch(branch.id);
+  const effectiveOpeningCashIdr =
+    lockedOpening.isLocked && lockedOpening.openingCashIdr
+      ? lockedOpening.openingCashIdr
+      : input.openingCashIdr || '0.00';
 
   const now = new Date();
   const dateCode = new Intl.DateTimeFormat('en-CA', {
@@ -779,7 +832,7 @@ export async function startCashierSession(input: {
         authMethod: isOwnerMode ? 'owner_pin' : 'branch_employee_pin',
         currentPicEmployeeId: pic.id,
         locationLogId: isEmployeeMode ? input.locationLogId : null,
-        openingCashIdr: input.openingCashIdr || '0.00',
+        openingCashIdr: effectiveOpeningCashIdr,
         deviceInfo: input.deviceInfo.slice(0, 200),
         status: 'open',
       })
