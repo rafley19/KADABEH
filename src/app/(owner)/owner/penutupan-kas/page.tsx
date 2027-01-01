@@ -7,6 +7,7 @@ import {
   Check,
   ClipboardList,
   Loader2,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '@/lib/utils/api-client';
@@ -72,6 +73,11 @@ export default function OwnerCashClosingPage() {
   const [notes, setNotes] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
 
+  // Reset opening cash to Rp 0
+  const [confirmResetOpening, setConfirmResetOpening] = React.useState(false);
+  const [resettingOpening, setResettingOpening] = React.useState(false);
+  const [resetNotice, setResetNotice] = React.useState<string | null>(null);
+
   // Multiple select delete for cash closing history
   const [selectedHistoryIds, setSelectedHistoryIds] = React.useState<string[]>(
     []
@@ -104,6 +110,7 @@ export default function OwnerCashClosingPage() {
       setData(res);
       setSelectedHistoryIds([]);
       setConfirmDeleteHistory(false);
+      setConfirmResetOpening(false);
       setActualCash(
         String(Math.max(0, Math.round(Number(res.preview.expectedCashIdr))))
       );
@@ -210,6 +217,31 @@ export default function OwnerCashClosingPage() {
     }
   };
 
+  const handleResetOpeningCash = async () => {
+    if (resettingOpening || !data) return;
+    setResettingOpening(true);
+    setErrorMsg(null);
+    setResetNotice(null);
+    try {
+      await apiFetch('/api/internal/owner/cash-closing', {
+        method: 'PATCH',
+        body: JSON.stringify({ branchId: data.branchId }),
+      });
+      setConfirmResetOpening(false);
+      setResetNotice('Saldo Kas Awal berhasil direset menjadi Rp 0.');
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal mereset Saldo Kas Awal.'
+      );
+      setConfirmResetOpening(false);
+    } finally {
+      setResettingOpening(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || !data) return;
@@ -293,12 +325,58 @@ export default function OwnerCashClosingPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {resetNotice && (
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#BBF7D0] bg-[#DCFCE7]/50 px-3.5 py-2.5 text-xs text-[#166534]">
+                  <span>{resetNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setResetNotice(null)}
+                    className="underline shrink-0"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              )}
+
               <div className="rounded-2xl border border-[#EAEAE8] bg-[#FAFAF9] p-4 space-y-2 text-xs tabular-nums">
-                <div className="flex justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[#6B6B68]">Saldo Kas Awal</span>
-                  <span className="font-medium">
-                    {formatRupiah(data.preview.openingCashIdr)}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">
+                      {formatRupiah(data.preview.openingCashIdr)}
+                    </span>
+                    {Number(data.preview.openingCashIdr) > 0 &&
+                      (confirmResetOpening ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={resettingOpening}
+                            onClick={() => void handleResetOpeningCash()}
+                            className="rounded-full bg-[#991B1B] px-2.5 py-0.5 text-[10px] font-medium text-white hover:bg-[#7F1D1D] disabled:opacity-50"
+                          >
+                            {resettingOpening ? '...' : 'Ya, Nol-kan'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={resettingOpening}
+                            onClick={() => setConfirmResetOpening(false)}
+                            className="rounded-full border border-[#EAEAE8] bg-white px-2 py-0.5 text-[10px] text-[#6B6B68] hover:text-[#111111]"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetOpening(true)}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#FECACA] bg-white px-2 py-0.5 text-[10px] font-medium text-[#991B1B] hover:bg-[#FEF2F2]"
+                          title="Reset Saldo Kas Awal menjadi Rp 0"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          Reset Rp 0
+                        </button>
+                      ))}
+                  </div>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#6B6B68]">Penjualan Tunai</span>
